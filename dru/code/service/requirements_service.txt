@@ -1,0 +1,7 @@
+fastapi>=0.95.0
+uvicorn[standard]>=0.21.0
+python-multipart>=0.0.6
+onnx>=1.13.0
+onnxruntime>=1.14.0
+pydantic>=1.10.0
+SimpleITK>=2.2.0

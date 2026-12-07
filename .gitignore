@@ -1,0 +1,21 @@
+# OS & Editor
+.DS_Store
+__MACOSX/
+*.swp
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Large datasets & model weights
+data/
+**/data/test_img/faster_rcnn_data/
+**/data/test_img/unet_data/
+*.pkl
+*.pth
+*.pt
+*.onnx
+*.tfevents*
+events.out.tfevents.*
