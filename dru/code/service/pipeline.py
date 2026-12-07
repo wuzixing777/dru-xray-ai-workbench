@@ -125,15 +125,17 @@ class DRUPipeline:
         seg_model.to(self.device).eval()
         self.seg_model = seg_model
 
-        # Stage 3: Radius & Ulna Swin-B classifiers
-        self.radius_model = _patch_legacy_modules(
-            torch.load(self.cfg.radius_cls_weights, map_location=self.device)
-        ).to(self.device)
+        # Stage 3: Radius & Ulna classifiers (supports portable state_dict .pth & legacy .pkl)
+        from models.factory import load_classifier_checkpoint
+
+        self.radius_model = load_classifier_checkpoint(
+            str(self.cfg.radius_cls_weights), self.device
+        )
         self.radius_model.eval()
 
-        self.ulna_model = _patch_legacy_modules(
-            torch.load(self.cfg.ulna_cls_weights, map_location=self.device)
-        ).to(self.device)
+        self.ulna_model = load_classifier_checkpoint(
+            str(self.cfg.ulna_cls_weights), self.device
+        )
         self.ulna_model.eval()
 
     def _load_onnx_sessions(self) -> None:

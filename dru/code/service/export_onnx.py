@@ -8,7 +8,7 @@ import torch.nn as nn
 import torchvision
 
 from .config import PipelineConfig
-from .pipeline import _ensure_module_paths, _patch_legacy_modules
+from .pipeline import _ensure_module_paths
 
 
 class _NestedUNetExportWrapper(nn.Module):
@@ -68,15 +68,15 @@ def export_all(cfg: PipelineConfig, opset: int = 13, verify: bool = True) -> Non
         print(f"  -> Max abs diff vs PyTorch: {_verify_onnx(seg_onnx, [seg_dummy], pt_out):.6e}")
 
     # 2. Radius & Ulna classifiers (supports dual-input FeatureFusion & single-input backbones)
+    from models.factory import load_classifier_checkpoint
+
     cls_dummy = torch.randn(1, 3, cfg.cls_input_size, cfg.cls_input_size)
     uald_dummy = torch.randn(1, 1, 368, 512)
     for name, weight_path in (
         ("radius_swin_b", cfg.radius_cls_weights),
         ("ulna_swin_b", cfg.ulna_cls_weights),
     ):
-        cls_model = _patch_legacy_modules(
-            torch.load(weight_path, map_location=cpu)
-        ).eval()
+        cls_model = load_classifier_checkpoint(str(weight_path), cpu).eval()
         cls_onnx = cfg.onnx_dir / f"{name}.onnx"
         is_fusion = hasattr(cls_model, "uald")
         if is_fusion:

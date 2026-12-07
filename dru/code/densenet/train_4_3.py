@@ -1,20 +1,13 @@
-from cProfile import label
 import os
 import json
 import torch
-import torchvision
 import albumentations as A
 from albumentations.pytorch.transforms import ToTensorV2
-import logging
-from models import densenet, resnet
-from models.transformer.models import swin_transformer, vision_transformer
+from models.factory import build_classifier, save_classifier_checkpoint
 from models.feature_fusion import FeatureFusion
 from train_utils import utils
 from train_utils.dataset import my_dataset
-import numpy as np
-import cv2
-from torchvision.transforms import functional as F
-from torch.utils.data.sampler import  WeightedRandomSampler
+from torch.utils.data.sampler import WeightedRandomSampler
 
 
 def train_one_epoch(model, criterion, optimizer, dataloader_train, device, epoch, print_freq, log, writer, num_classes, resample=None):
@@ -91,28 +84,6 @@ def evaluate(model, criterion, dataloader_val, device, epoch, log, writer, num_c
     return total_correct, conf_matrix
    
 
-def build_model(model_type: str, num_classes: int):
-    if model_type == 'feature_fusion':
-        return FeatureFusion(num_classes)
-    if model_type == 'swin_b':
-        model = swin_transformer.swin_b(weights="Swin_B_Weights.IMAGENET1K_V1")
-        model.head = torch.nn.Linear(model.head.in_features, num_classes)
-        return model
-    if model_type == 'vit_b_32':
-        model = vision_transformer.vit_b_32(weights='ViT_B_32_Weights.IMAGENET1K_V1')
-        model.heads.head = torch.nn.Linear(model.heads.head.in_features, num_classes)
-        return model
-    if model_type.startswith('resnet'):
-        model = resnet.load_model(model_type)()
-        model.fc = torch.nn.Linear(model.fc.in_features, num_classes)
-        return model
-    if model_type.startswith('densenet'):
-        model = densenet.load_model(model_type)()
-        model.classifier = torch.nn.Linear(model.classifier.in_features, num_classes)
-        return model
-    raise ValueError(f"Unsupported model_type: {model_type}")
-
-
 def main(args):
     img_origin_path = args.origin_img_path
     import datetime
@@ -160,61 +131,94 @@ def main(args):
     dataset_train = my_dataset(args.bone_type, trainval_json['train'], data_aug, img_origin_path)
     dataset_val = my_dataset(args.bone_type, trainval_json['val'], data_aug_test, img_origin_path)
 
-    label_fre = [0] * num_classes
-    for data, label in dataset_train:
-        label_fre[label] += 1
-    weights = [sum(label_fre)/label_fre[label] for data, label in dataset_train]
+    sampler = None
+    resample = None
+    weights_loss = None
+    if args.use_weighted_sampler or args.use_class_weights:
+        label_fre = [0] * num_classes
+        for _, lbl in dataset_train:
+            label_fre[int(lbl)] += 1
+        if args.use_weighted_sampler:
+            sample_weights = [sum(label_fre) / max(label_fre[int(lbl)], 1) for _, lbl in dataset_train]
+            sampler = WeightedRandomSampler(
+                sample_weights,
+                num_samples=args.sampler_num_samples,
+                replacement=True,
+            )
+            resample = args.sampler_num_samples
+        if args.use_class_weights:
+            weights_loss = torch.ones(num_classes, dtype=torch.float32).to(device)
+            for i in range(num_classes):
+                if i == 1 and args.bone_type == 'radius':
+                    weights_loss[i] = 5.0
 
-    weights_loss = torch.ones(num_classes, dtype=torch.float32).to(device)
-    for i in range(num_classes):
-        if(i == 1 and args.bone_type == 'radius'):
-            weights_loss[i] = 5
-
-    sampler = WeightedRandomSampler(weights,
-                                    num_samples=500,
-                                    replacement=True)
-
-    dataloader_train = torch.utils.data.DataLoader(dataset=dataset_train, 
-                                                            batch_size=args.batch_size, 
-                                                            shuffle=True)
-    dataloader_val = torch.utils.data.DataLoader(dataset=dataset_val, 
-                                                            batch_size=1, 
-                                                            shuffle=False)
+    dataloader_train = torch.utils.data.DataLoader(
+        dataset=dataset_train,
+        batch_size=args.batch_size,
+        shuffle=(sampler is None),
+        sampler=sampler,
+    )
+    dataloader_val = torch.utils.data.DataLoader(
+        dataset=dataset_val,
+        batch_size=1,
+        shuffle=False,
+    )
     epochs = args.epochs
     path = os.path.join(args.output_dir, date_now)
     os.makedirs(path, exist_ok=True)
-    model = build_model(args.model_type, num_classes)
+    model = build_classifier(args.model_type, num_classes, pretrained=True)
 
     model.to(device)
 
-    #define optimizer
+    # define optimizer
     params = [p for p in model.parameters() if p.requires_grad]
     optimizer = torch.optim.Adam(params, lr=args.lr, betas=(0.9, 0.999), weight_decay=0.0005)
-    #optimizer = torch.optim.SGD(params, lr=0.01, momentum=0.9, weight_decay=0.0005)
-    #criterion = torch.nn.CrossEntropyLoss(weight=weights_loss)
-    criterion = torch.nn.CrossEntropyLoss()
+    criterion = torch.nn.CrossEntropyLoss(weight=weights_loss)
 
-    #log
+    # log
     os.makedirs('{}/tensorboard'.format(path), exist_ok=True)
     log, writer = utils.init_logger_and_writer('{}/log.txt'.format(path), '{}/tensorboard'.format(path))
     log.info(args)
-    log.info("epochs:", epochs)
+    log.info("epochs: %d", epochs)
     log.info(optimizer)
     # lr cos学习率
     lr_scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(optimizer, T_0=(epochs), T_mult=1)
-    best_auc = 0
+    best_acc = 0.0
     for epoch in range(epochs):
-        train_one_epoch(model, criterion, optimizer, dataloader_train, device, epoch, 10, log, writer, num_classes)
+        train_one_epoch(
+            model, criterion, optimizer, dataloader_train, device, epoch, 10, log, writer, num_classes, resample=resample
+        )
         lr_scheduler.step()
-        auc, conf_matrix = evaluate(model, criterion, dataloader_val, device, epoch, log, writer, num_classes)
-        if(best_auc < auc):
+        acc, conf_matrix = evaluate(model, criterion, dataloader_val, device, epoch, log, writer, num_classes)
+        if best_acc < acc:
             utils.plot_confusion_matrix(conf_matrix, attack_types, path + "/conf_matrix.png", log)
-            torch.save(model, path + "/model_epoch_best.pkl")
-            best_auc = auc
-        if(epoch == epochs//2):
-            torch.save(model, path + "/model_epoch_mid.pkl")
-        if(epoch == epochs-1):
-            torch.save(model, path + "/model_epoch_last.pkl")  
+            best_acc = acc
+            save_classifier_checkpoint(
+                os.path.join(path, "model_epoch_best.pth"),
+                model,
+                args.model_type,
+                num_classes,
+                epoch=epoch,
+                best_acc=best_acc,
+            )
+        if epoch == epochs // 2:
+            save_classifier_checkpoint(
+                os.path.join(path, "model_epoch_mid.pth"),
+                model,
+                args.model_type,
+                num_classes,
+                epoch=epoch,
+                best_acc=best_acc,
+            )
+        if epoch == epochs - 1:
+            save_classifier_checkpoint(
+                os.path.join(path, "model_epoch_last.pth"),
+                model,
+                args.model_type,
+                num_classes,
+                epoch=epoch,
+                best_acc=best_acc,
+            )
         log.info("-------------------------------------")
         
 
@@ -238,6 +242,9 @@ if __name__ == '__main__':
     parser.add_argument('--lr', default=0.0001, type=float, help='train learning rate')
     parser.add_argument('--epochs', default=50, type=int, metavar='N', help='number of total epochs to run')
     parser.add_argument('--batch-size', default=32, type=int)
+    parser.add_argument('--use-weighted-sampler', action='store_true', help='enable WeightedRandomSampler for class imbalance')
+    parser.add_argument('--sampler-num-samples', default=500, type=int, help='num_samples when --use-weighted-sampler is enabled')
+    parser.add_argument('--use-class-weights', action='store_true', help='enable class-weighted CrossEntropyLoss')
     args = parser.parse_args()
 
     os.makedirs(args.output_dir, exist_ok=True)

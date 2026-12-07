@@ -7,14 +7,8 @@ import torch
 from PIL import Image
 from torchvision.transforms import functional as F
 
+from models.factory import load_classifier_checkpoint
 from models.feature_fusion import FeatureFusion
-
-
-def _patch_legacy_modules(model: torch.nn.Module) -> torch.nn.Module:
-    for mod in model.modules():
-        if isinstance(mod, torch.nn.GELU) and not hasattr(mod, "approximate"):
-            mod.approximate = "none"
-    return model
 
 
 def prepare_uald_tensor(image: Image.Image) -> torch.Tensor:
@@ -62,8 +56,8 @@ def main(args):
     radius_dataset, ulna_dataset = load_data(args.data_path)
     dataloader_val = radius_dataset if args.bone_type == 'radius' else ulna_dataset
 
-    model = _patch_legacy_modules(torch.load(args.resume_pth, map_location=device))
-    model.to(device).eval()
+    model = load_classifier_checkpoint(args.resume_pth, device)
+    model.eval()
 
     is_fusion = isinstance(model, FeatureFusion)
     if is_fusion and not args.origin_img_path:

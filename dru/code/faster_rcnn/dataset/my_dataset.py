@@ -36,10 +36,10 @@ class MarkDataset(torch.utils.data.Dataset):
             if(label in range(1, 7)):
                 labels.append(1)  # 背景的label是0，别的label为自己规定的
             bndbox = object_.getElementsByTagName('bndbox')[0]
-            xmin = np.float(bndbox.getElementsByTagName('xmin')[0].childNodes[0].nodeValue)
-            ymin = np.float(bndbox.getElementsByTagName('ymin')[0].childNodes[0].nodeValue)
-            xmax = np.float(bndbox.getElementsByTagName('xmax')[0].childNodes[0].nodeValue)
-            ymax = np.float(bndbox.getElementsByTagName('ymax')[0].childNodes[0].nodeValue)
+            xmin = float(bndbox.getElementsByTagName('xmin')[0].childNodes[0].nodeValue)
+            ymin = float(bndbox.getElementsByTagName('ymin')[0].childNodes[0].nodeValue)
+            xmax = float(bndbox.getElementsByTagName('xmax')[0].childNodes[0].nodeValue)
+            ymax = float(bndbox.getElementsByTagName('ymax')[0].childNodes[0].nodeValue)
             boxes.append([xmin, ymin, xmax, ymax])        
 
         boxes = torch.as_tensor(boxes, dtype=torch.float32)
@@ -58,13 +58,9 @@ class MarkDataset(torch.utils.data.Dataset):
         target["area"] = area
         target["iscrowd"] = iscrowd
  
-        print(img)
-        print(type(img))
         if self.transforms is not None:
             # https://github.com/pytorch/vision/tree/master/references/detection 的 transforms.py里有RandomHorizontalFlip时target变换的示例
             img, target = self.transforms(img, target)
-        print(img)
-        print(type(img))
         return img, target
  
     def __len__(self):

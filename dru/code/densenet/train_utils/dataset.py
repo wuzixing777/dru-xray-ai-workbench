@@ -84,7 +84,7 @@ class my_dataset(torch.utils.data.Dataset):
         arr = np.array(img)
         arr = np.mean(arr, 2, dtype=arr.dtype)
         # channel x width x height: 1 x width x height
-        arr = np.expand_dims(np.transpose(arr, (1, 0)), 0).astype(np.float)
+        arr = np.expand_dims(np.transpose(arr, (1, 0)), 0).astype(np.float32)
         # conveting to float is important, otherwise big bug occurs
         for i in range(arr.shape[0]):
             arr[i] = (arr[i]-arr[i].mean())/(arr[i].std()+1e-20)
