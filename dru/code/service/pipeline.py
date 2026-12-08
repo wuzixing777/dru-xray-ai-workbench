@@ -1,3 +1,5 @@
+import base64
+import io
 import sys
 import time
 from dataclasses import dataclass, asdict
@@ -28,6 +30,8 @@ class DRUPrediction:
     needs_review: bool
     warnings: List[str]
     timings_ms: Dict[str, float]
+    roi_crop_b64: Optional[str] = None
+    mask_overlay_b64: Optional[str] = None
 
     def to_dict(self) -> Dict:
         return asdict(self)
@@ -87,6 +91,44 @@ def _crop_roi_from_box(
     xmax = max(xmin + 1, min(w, round(float(box[2]))))
     ymax = max(ymin + 1, min(h, round(float(box[3]))))
     return img_rgb[ymin:ymax, xmin:xmax].copy(), [xmin, ymin, xmax, ymax], score
+
+
+def encode_rgb_to_png_b64(img_rgb: np.ndarray) -> str:
+    """Encode an RGB uint8 numpy array as a base64 PNG string."""
+    buf = io.BytesIO()
+    Image.fromarray(img_rgb.astype(np.uint8)).save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def render_mask_overlay(
+    roi_rgb: np.ndarray,
+    ulna_mask: np.ndarray,
+    radius_mask: np.ndarray,
+    alpha: float = 0.35,
+) -> np.ndarray:
+    """Overlay Ulna (blue) and Radius (green) segmentation masks and contours onto the ROI."""
+    canvas = roi_rgb.astype(np.float32).copy()
+    palette = (
+        ("Ulna", ulna_mask, np.array([66, 135, 245], dtype=np.float32), (66, 135, 245)),
+        ("Radius", radius_mask, np.array([46, 204, 113], dtype=np.float32), (46, 204, 113)),
+    )
+    for _, mask, color_f, _ in palette:
+        if np.any(mask):
+            canvas[mask] = (1.0 - alpha) * canvas[mask] + alpha * color_f
+
+    out = np.clip(canvas, 0, 255).astype(np.uint8)
+    for _, mask, _, color_t in palette:
+        if np.any(mask):
+            contours, _ = cv2.findContours(
+                mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+            )
+            cv2.drawContours(out, contours, -1, color_t, thickness=2)
+
+    # Compact legend in top-left corner
+    cv2.rectangle(out, (4, 4), (118, 42), (20, 20, 20), thickness=-1)
+    cv2.putText(out, "Ulna", (10, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (66, 135, 245), 1, cv2.LINE_AA)
+    cv2.putText(out, "Radius", (10, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (46, 204, 113), 1, cv2.LINE_AA)
+    return out
 
 
 class DRUPipeline:
@@ -261,8 +303,8 @@ class DRUPipeline:
 
     def _segment_bones_batch(
         self, rois_rgb: List[np.ndarray]
-    ) -> List[Dict[str, np.ndarray]]:
-        """Stage 2: Batched segmentation for ulna (class 1) and radius (class 2)."""
+    ) -> Tuple[List[Dict[str, np.ndarray]], List[Dict[str, np.ndarray]]]:
+        """Stage 2: Batched segmentation returning masked bone crops and raw boolean masks."""
         batch_inp = np.stack(
             [
                 (
@@ -294,19 +336,23 @@ class DRUPipeline:
 
         # Matches nested_unet/make_img_lbl.py: ["Background", "Ulna", "Radius"]
         bone_class_map = {1: "ulna", 2: "radius"}
-        results: List[Dict[str, np.ndarray]] = []
+        crops_list: List[Dict[str, np.ndarray]] = []
+        masks_list: List[Dict[str, np.ndarray]] = []
         for roi_rgb, probs in zip(rois_rgb, probs_batch):
             roi_h, roi_w = roi_rgb.shape[:2]
             masked_crops: Dict[str, np.ndarray] = {}
+            raw_masks: Dict[str, np.ndarray] = {}
             for cls_idx, bone_name in bone_class_map.items():
                 prob_up = cv2.resize(
                     probs[cls_idx], (roi_w, roi_h), interpolation=cv2.INTER_LINEAR
                 )
                 mask = _extract_largest_component(prob_up > self.cfg.seg_threshold)
+                raw_masks[bone_name] = mask
                 masked_crops[bone_name] = roi_rgb * mask[..., None].astype(np.uint8)
-            results.append(masked_crops)
+            crops_list.append(masked_crops)
+            masks_list.append(raw_masks)
 
-        return results
+        return crops_list, masks_list
 
     def _classify_bone_batch(
         self,
@@ -369,6 +415,7 @@ class DRUPipeline:
         self,
         images: List[Image.Image],
         max_batch_size: Optional[int] = None,
+        return_visuals: bool = False,
     ) -> List[DRUPrediction]:
         """Run chunked, batched in-memory inference on a list of PIL Images."""
         if not images:
@@ -391,7 +438,7 @@ class DRUPipeline:
 
             rois_rgb = [r[0] for r in det_results]
             t_seg0 = time.perf_counter()
-            bone_crops_list = self._segment_bones_batch(rois_rgb)
+            bone_crops_list, raw_masks_list = self._segment_bones_batch(rois_rgb)
             t_seg = (time.perf_counter() - t_seg0) * 1000.0 / n
 
             t_cls0 = time.perf_counter()
@@ -411,11 +458,19 @@ class DRUPipeline:
                 "total": round(total_ms, 2),
             }
 
-            for (_, bbox, det_score), (r_lbl, r_probs), (u_lbl, u_probs) in zip(
-                det_results, radius_results, ulna_results
+            for (roi_rgb, bbox, det_score), raw_masks, (r_lbl, r_probs), (u_lbl, u_probs) in zip(
+                det_results, raw_masks_list, radius_results, ulna_results
             ):
                 needs_review, warnings = self._evaluate_warnings(
                     det_score, r_lbl, r_probs, u_lbl, u_probs
+                )
+                roi_b64 = encode_rgb_to_png_b64(roi_rgb) if return_visuals else None
+                overlay_b64 = (
+                    encode_rgb_to_png_b64(
+                        render_mask_overlay(roi_rgb, raw_masks["ulna"], raw_masks["radius"])
+                    )
+                    if return_visuals
+                    else None
                 )
                 all_predictions.append(
                     DRUPrediction(
@@ -428,11 +483,15 @@ class DRUPipeline:
                         needs_review=needs_review,
                         warnings=warnings,
                         timings_ms=dict(timings),
+                        roi_crop_b64=roi_b64,
+                        mask_overlay_b64=overlay_b64,
                     )
                 )
 
         return all_predictions
 
-    def predict(self, image: Image.Image) -> DRUPrediction:
+    def predict(
+        self, image: Image.Image, return_visuals: bool = False
+    ) -> DRUPrediction:
         """Run full in-memory inference on a single PIL Image."""
-        return self.predict_batch([image], max_batch_size=1)[0]
+        return self.predict_batch([image], max_batch_size=1, return_visuals=return_visuals)[0]

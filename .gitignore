@@ -17,5 +17,6 @@ data/
 *.pth
 *.pt
 *.onnx
+*.db
 *.tfevents*
 events.out.tfevents.*
