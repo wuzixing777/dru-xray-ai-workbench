@@ -1,0 +1,505 @@
+[2026-12-08 21:14:57,031-INFO]: Namespace(device='cuda:0', trainval_data_path='data/trainval_ulna.json', bone_type='ulna', origin_img_path='c:\\Users\\15423\\Desktop\\实验\\data\\original_data\\All_DRU_pic', label_path='c:\\Users\\15423\\Desktop\\实验\\data\\original_data\\all_data_2_20.csv', model_type='swin_b', output_dir='result/ablation/ulna_swin_b', lr=0.0001, epochs=30, batch_size=16, use_weighted_sampler=False, sampler_num_samples=500, use_class_weights=False)
+[2026-12-08 21:14:57,032-INFO]: epochs: 30
+[2026-12-08 21:14:57,032-INFO]: Adam (
+Parameter Group 0
+    amsgrad: False
+    betas: (0.9, 0.999)
+    capturable: False
+    differentiable: False
+    eps: 1e-08
+    foreach: None
+    fused: None
+    lr: 0.0001
+    maximize: False
+    weight_decay: 0.0005
+)
+[2026-12-08 21:14:58,234-INFO]: Train Epoch: 0, iteration: 0, Acc:31.25, Loss: 0.7454538345336914
+[2026-12-08 21:15:07,858-INFO]: Train Epoch: 0, iteration: 10, Acc:87.5, Loss: 0.5110872387886047
+[2026-12-08 21:15:17,287-INFO]: Train Epoch: 0, iteration: 20, Acc:31.25, Loss: 0.7681205868721008
+[2026-12-08 21:15:26,791-INFO]: Train Epoch: 0, iteration: 30, Acc:62.5, Loss: 0.6374667882919312
+[2026-12-08 21:15:36,292-INFO]: Train Epoch: 0, iteration: 40, Acc:75.0, Loss: 0.44531795382499695
+[2026-12-08 21:15:45,683-INFO]: Train Epoch: 0, iteration: 50, Acc:93.75, Loss: 0.348212867975235
+[2026-12-08 21:15:55,260-INFO]: Train Epoch: 0, iteration: 60, Acc:87.5, Loss: 0.3412681818008423
+[2026-12-08 21:16:04,866-INFO]: Train Epoch: 0, iteration: 70, Acc:81.25, Loss: 0.5484011769294739
+[2026-12-08 21:16:09,112-INFO]: Train Epoch: 0, iteration: 75, Acc:62.5, Loss: 0.4620990753173828
+[2026-12-08 21:16:09,113-INFO]: Train Epoch: 0, Loss: 0.0357, Accuracy:70.20
+[2026-12-08 21:16:09,114-INFO]: Label: 0, sensitivity: 0.86, precision: 0.73, specificity: 0.39
+[2026-12-08 21:16:09,115-INFO]: Label: 1, sensitivity: 0.39, precision: 0.59, specificity: 0.86
+[2026-12-08 21:16:22,310-INFO]: Test loss: 0.3690, Accuracy:83.50, Macro-F1:82.29, AUC:0.9077, AvgValMs:43.53
+[2026-12-08 21:16:22,312-INFO]: Label: 0, sensitivity: 0.83, precision: 0.91, specificity: 0.84
+[2026-12-08 21:16:22,312-INFO]: Label: 1, sensitivity: 0.84, precision: 0.72, specificity: 0.83
+[2026-12-08 21:16:22,312-INFO]: Confusion matrix, without normalization
+[2026-12-08 21:16:22,312-INFO]: tensor([[166.,  16.],
+        [ 34.,  87.]])
+[2026-12-08 21:16:22,873-INFO]: -------------------------------------
+[2026-12-08 21:16:23,638-INFO]: Train Epoch: 1, iteration: 0, Acc:75.0, Loss: 0.4702950417995453
+[2026-12-08 21:16:31,266-INFO]: Train Epoch: 1, iteration: 10, Acc:75.0, Loss: 0.4170108139514923
+[2026-12-08 21:16:39,048-INFO]: Train Epoch: 1, iteration: 20, Acc:87.5, Loss: 0.4011157751083374
+[2026-12-08 21:16:46,771-INFO]: Train Epoch: 1, iteration: 30, Acc:68.75, Loss: 0.4609299898147583
+[2026-12-08 21:16:54,452-INFO]: Train Epoch: 1, iteration: 40, Acc:87.5, Loss: 0.20872385799884796
+[2026-12-08 21:17:02,013-INFO]: Train Epoch: 1, iteration: 50, Acc:81.25, Loss: 0.3932639956474304
+[2026-12-08 21:17:09,699-INFO]: Train Epoch: 1, iteration: 60, Acc:75.0, Loss: 0.40933772921562195
+[2026-12-08 21:17:17,627-INFO]: Train Epoch: 1, iteration: 70, Acc:68.75, Loss: 0.6260773539543152
+[2026-12-08 21:17:21,464-INFO]: Train Epoch: 1, iteration: 75, Acc:75.0, Loss: 0.4258800745010376
+[2026-12-08 21:17:21,464-INFO]: Train Epoch: 1, Loss: 0.0256, Accuracy:81.62
+[2026-12-08 21:17:21,465-INFO]: Label: 0, sensitivity: 0.88, precision: 0.85, specificity: 0.70
+[2026-12-08 21:17:21,467-INFO]: Label: 1, sensitivity: 0.70, precision: 0.74, specificity: 0.88
+[2026-12-08 21:17:34,781-INFO]: Test loss: 0.3204, Accuracy:86.14, Macro-F1:84.76, AUC:0.9342, AvgValMs:43.92
+[2026-12-08 21:17:34,783-INFO]: Label: 0, sensitivity: 0.88, precision: 0.91, specificity: 0.83
+[2026-12-08 21:17:34,783-INFO]: Label: 1, sensitivity: 0.83, precision: 0.78, specificity: 0.88
+[2026-12-08 21:17:34,783-INFO]: Confusion matrix, without normalization
+[2026-12-08 21:17:34,783-INFO]: tensor([[176.,  18.],
+        [ 24.,  85.]])
+[2026-12-08 21:17:35,204-INFO]: -------------------------------------
+[2026-12-08 21:17:35,917-INFO]: Train Epoch: 2, iteration: 0, Acc:87.5, Loss: 0.35427048802375793
+[2026-12-08 21:17:42,958-INFO]: Train Epoch: 2, iteration: 10, Acc:81.25, Loss: 0.33375272154808044
+[2026-12-08 21:17:49,968-INFO]: Train Epoch: 2, iteration: 20, Acc:75.0, Loss: 0.475547194480896
+[2026-12-08 21:17:57,234-INFO]: Train Epoch: 2, iteration: 30, Acc:87.5, Loss: 0.3437128961086273
+[2026-12-08 21:18:04,267-INFO]: Train Epoch: 2, iteration: 40, Acc:87.5, Loss: 0.27912822365760803
+[2026-12-08 21:18:11,497-INFO]: Train Epoch: 2, iteration: 50, Acc:81.25, Loss: 0.37141942977905273
+[2026-12-08 21:18:18,521-INFO]: Train Epoch: 2, iteration: 60, Acc:87.5, Loss: 0.2792262136936188
+[2026-12-08 21:18:25,505-INFO]: Train Epoch: 2, iteration: 70, Acc:87.5, Loss: 0.3137030005455017
+[2026-12-08 21:18:28,732-INFO]: Train Epoch: 2, iteration: 75, Acc:75.0, Loss: 0.3274945914745331
+[2026-12-08 21:18:28,732-INFO]: Train Epoch: 2, Loss: 0.0232, Accuracy:85.43
+[2026-12-08 21:18:28,733-INFO]: Label: 0, sensitivity: 0.90, precision: 0.88, specificity: 0.77
+[2026-12-08 21:18:28,733-INFO]: Label: 1, sensitivity: 0.77, precision: 0.80, specificity: 0.90
+[2026-12-08 21:18:40,946-INFO]: Test loss: 0.3657, Accuracy:87.46, Macro-F1:86.54, AUC:0.9341, AvgValMs:40.28
+[2026-12-08 21:18:40,947-INFO]: Label: 0, sensitivity: 0.86, precision: 0.95, specificity: 0.90
+[2026-12-08 21:18:40,947-INFO]: Label: 1, sensitivity: 0.90, precision: 0.77, specificity: 0.86
+[2026-12-08 21:18:40,947-INFO]: Confusion matrix, without normalization
+[2026-12-08 21:18:40,947-INFO]: tensor([[172.,  10.],
+        [ 28.,  93.]])
+[2026-12-08 21:18:41,346-INFO]: -------------------------------------
+[2026-12-08 21:18:42,100-INFO]: Train Epoch: 3, iteration: 0, Acc:100.0, Loss: 0.1577519029378891
+[2026-12-08 21:18:49,055-INFO]: Train Epoch: 3, iteration: 10, Acc:68.75, Loss: 0.6702907085418701
+[2026-12-08 21:18:56,072-INFO]: Train Epoch: 3, iteration: 20, Acc:75.0, Loss: 0.4151228666305542
+[2026-12-08 21:19:03,212-INFO]: Train Epoch: 3, iteration: 30, Acc:93.75, Loss: 0.30611735582351685
+[2026-12-08 21:19:10,875-INFO]: Train Epoch: 3, iteration: 40, Acc:87.5, Loss: 0.3024072051048279
+[2026-12-08 21:19:18,243-INFO]: Train Epoch: 3, iteration: 50, Acc:87.5, Loss: 0.2866106629371643
+[2026-12-08 21:19:25,438-INFO]: Train Epoch: 3, iteration: 60, Acc:93.75, Loss: 0.371000736951828
+[2026-12-08 21:19:32,804-INFO]: Train Epoch: 3, iteration: 70, Acc:81.25, Loss: 0.30278661847114563
+[2026-12-08 21:19:36,133-INFO]: Train Epoch: 3, iteration: 75, Acc:87.5, Loss: 0.48336902260780334
+[2026-12-08 21:19:36,133-INFO]: Train Epoch: 3, Loss: 0.0220, Accuracy:83.94
+[2026-12-08 21:19:36,135-INFO]: Label: 0, sensitivity: 0.89, precision: 0.87, specificity: 0.74
+[2026-12-08 21:19:36,135-INFO]: Label: 1, sensitivity: 0.74, precision: 0.78, specificity: 0.89
+[2026-12-08 21:19:48,971-INFO]: Test loss: 0.3344, Accuracy:85.81, Macro-F1:84.44, AUC:0.9335, AvgValMs:42.35
+[2026-12-08 21:19:48,973-INFO]: Label: 0, sensitivity: 0.88, precision: 0.91, specificity: 0.83
+[2026-12-08 21:19:48,973-INFO]: Label: 1, sensitivity: 0.83, precision: 0.77, specificity: 0.88
+[2026-12-08 21:19:48,974-INFO]: -------------------------------------
+[2026-12-08 21:19:49,657-INFO]: Train Epoch: 4, iteration: 0, Acc:81.25, Loss: 0.24588966369628906
+[2026-12-08 21:19:56,859-INFO]: Train Epoch: 4, iteration: 10, Acc:100.0, Loss: 0.10992254316806793
+[2026-12-08 21:20:04,187-INFO]: Train Epoch: 4, iteration: 20, Acc:81.25, Loss: 0.42168334126472473
+[2026-12-08 21:20:11,191-INFO]: Train Epoch: 4, iteration: 30, Acc:87.5, Loss: 0.2276598960161209
+[2026-12-08 21:20:18,559-INFO]: Train Epoch: 4, iteration: 40, Acc:93.75, Loss: 0.23616273701190948
+[2026-12-08 21:20:26,756-INFO]: Train Epoch: 4, iteration: 50, Acc:87.5, Loss: 0.21936678886413574
+[2026-12-08 21:20:33,887-INFO]: Train Epoch: 4, iteration: 60, Acc:68.75, Loss: 0.4620303213596344
+[2026-12-08 21:20:41,024-INFO]: Train Epoch: 4, iteration: 70, Acc:62.5, Loss: 0.6593669056892395
+[2026-12-08 21:20:44,186-INFO]: Train Epoch: 4, iteration: 75, Acc:62.5, Loss: 0.6359398365020752
+[2026-12-08 21:20:44,186-INFO]: Train Epoch: 4, Loss: 0.0232, Accuracy:81.87
+[2026-12-08 21:20:44,187-INFO]: Label: 0, sensitivity: 0.88, precision: 0.85, specificity: 0.69
+[2026-12-08 21:20:44,188-INFO]: Label: 1, sensitivity: 0.69, precision: 0.75, specificity: 0.88
+[2026-12-08 21:20:56,325-INFO]: Test loss: 0.3681, Accuracy:82.84, Macro-F1:81.14, AUC:0.9065, AvgValMs:40.04
+[2026-12-08 21:20:56,327-INFO]: Label: 0, sensitivity: 0.86, precision: 0.88, specificity: 0.78
+[2026-12-08 21:20:56,327-INFO]: Label: 1, sensitivity: 0.78, precision: 0.73, specificity: 0.86
+[2026-12-08 21:20:56,327-INFO]: -------------------------------------
+[2026-12-08 21:20:57,024-INFO]: Train Epoch: 5, iteration: 0, Acc:68.75, Loss: 0.4997440278530121
+[2026-12-08 21:21:04,125-INFO]: Train Epoch: 5, iteration: 10, Acc:100.0, Loss: 0.2239178568124771
+[2026-12-08 21:21:11,077-INFO]: Train Epoch: 5, iteration: 20, Acc:75.0, Loss: 0.4801253080368042
+[2026-12-08 21:21:18,120-INFO]: Train Epoch: 5, iteration: 30, Acc:68.75, Loss: 0.7951663732528687
+[2026-12-08 21:21:26,247-INFO]: Train Epoch: 5, iteration: 40, Acc:81.25, Loss: 0.3792630434036255
+[2026-12-08 21:21:34,788-INFO]: Train Epoch: 5, iteration: 50, Acc:100.0, Loss: 0.21160383522510529
+[2026-12-08 21:21:41,996-INFO]: Train Epoch: 5, iteration: 60, Acc:87.5, Loss: 0.5479526519775391
+[2026-12-08 21:21:49,483-INFO]: Train Epoch: 5, iteration: 70, Acc:93.75, Loss: 0.18428868055343628
+[2026-12-08 21:21:53,002-INFO]: Train Epoch: 5, iteration: 75, Acc:87.5, Loss: 0.26537102460861206
+[2026-12-08 21:21:53,002-INFO]: Train Epoch: 5, Loss: 0.0228, Accuracy:83.61
+[2026-12-08 21:21:53,003-INFO]: Label: 0, sensitivity: 0.87, precision: 0.88, specificity: 0.77
+[2026-12-08 21:21:53,004-INFO]: Label: 1, sensitivity: 0.77, precision: 0.75, specificity: 0.87
+[2026-12-08 21:22:11,121-INFO]: Test loss: 0.3981, Accuracy:85.15, Macro-F1:83.33, AUC:0.9231, AvgValMs:59.77
+[2026-12-08 21:22:11,123-INFO]: Label: 0, sensitivity: 0.89, precision: 0.88, specificity: 0.77
+[2026-12-08 21:22:11,123-INFO]: Label: 1, sensitivity: 0.77, precision: 0.79, specificity: 0.89
+[2026-12-08 21:22:11,123-INFO]: -------------------------------------
+[2026-12-08 21:22:11,936-INFO]: Train Epoch: 6, iteration: 0, Acc:81.25, Loss: 0.38264596462249756
+[2026-12-08 21:22:20,294-INFO]: Train Epoch: 6, iteration: 10, Acc:93.75, Loss: 0.16474245488643646
+[2026-12-08 21:22:28,791-INFO]: Train Epoch: 6, iteration: 20, Acc:87.5, Loss: 0.1562073528766632
+[2026-12-08 21:22:37,214-INFO]: Train Epoch: 6, iteration: 30, Acc:81.25, Loss: 0.4260728359222412
+[2026-12-08 21:22:45,619-INFO]: Train Epoch: 6, iteration: 40, Acc:93.75, Loss: 0.1596439927816391
+[2026-12-08 21:22:54,048-INFO]: Train Epoch: 6, iteration: 50, Acc:100.0, Loss: 0.09197406470775604
+[2026-12-08 21:23:02,423-INFO]: Train Epoch: 6, iteration: 60, Acc:81.25, Loss: 0.39578232169151306
+[2026-12-08 21:23:11,063-INFO]: Train Epoch: 6, iteration: 70, Acc:75.0, Loss: 0.4609754681587219
+[2026-12-08 21:23:14,873-INFO]: Train Epoch: 6, iteration: 75, Acc:62.5, Loss: 0.9194220304489136
+[2026-12-08 21:23:14,874-INFO]: Train Epoch: 6, Loss: 0.0215, Accuracy:85.43
+[2026-12-08 21:23:14,875-INFO]: Label: 0, sensitivity: 0.91, precision: 0.88, specificity: 0.75
+[2026-12-08 21:23:14,875-INFO]: Label: 1, sensitivity: 0.75, precision: 0.81, specificity: 0.91
+[2026-12-08 21:23:29,263-INFO]: Test loss: 0.3104, Accuracy:85.81, Macro-F1:84.50, AUC:0.9333, AvgValMs:47.46
+[2026-12-08 21:23:29,265-INFO]: Label: 0, sensitivity: 0.87, precision: 0.91, specificity: 0.83
+[2026-12-08 21:23:29,266-INFO]: Label: 1, sensitivity: 0.83, precision: 0.77, specificity: 0.87
+[2026-12-08 21:23:29,266-INFO]: -------------------------------------
+[2026-12-08 21:23:30,069-INFO]: Train Epoch: 7, iteration: 0, Acc:68.75, Loss: 0.4537337124347687
+[2026-12-08 21:23:38,503-INFO]: Train Epoch: 7, iteration: 10, Acc:75.0, Loss: 0.5014566779136658
+[2026-12-08 21:23:46,955-INFO]: Train Epoch: 7, iteration: 20, Acc:81.25, Loss: 0.2996295392513275
+[2026-12-08 21:23:55,436-INFO]: Train Epoch: 7, iteration: 30, Acc:100.0, Loss: 0.07369083166122437
+[2026-12-08 21:24:03,884-INFO]: Train Epoch: 7, iteration: 40, Acc:87.5, Loss: 0.3634330630302429
+[2026-12-08 21:24:12,439-INFO]: Train Epoch: 7, iteration: 50, Acc:81.25, Loss: 0.38156625628471375
+[2026-12-08 21:24:20,810-INFO]: Train Epoch: 7, iteration: 60, Acc:87.5, Loss: 0.25818556547164917
+[2026-12-08 21:24:29,254-INFO]: Train Epoch: 7, iteration: 70, Acc:87.5, Loss: 0.39583462476730347
+[2026-12-08 21:24:33,022-INFO]: Train Epoch: 7, iteration: 75, Acc:75.0, Loss: 0.223311185836792
+[2026-12-08 21:24:33,022-INFO]: Train Epoch: 7, Loss: 0.0188, Accuracy:86.34
+[2026-12-08 21:24:33,023-INFO]: Label: 0, sensitivity: 0.90, precision: 0.89, specificity: 0.79
+[2026-12-08 21:24:33,023-INFO]: Label: 1, sensitivity: 0.79, precision: 0.81, specificity: 0.90
+[2026-12-08 21:24:47,581-INFO]: Test loss: 0.3434, Accuracy:82.84, Macro-F1:82.11, AUC:0.9340, AvgValMs:48.03
+[2026-12-08 21:24:47,583-INFO]: Label: 0, sensitivity: 0.78, precision: 0.95, specificity: 0.92
+[2026-12-08 21:24:47,584-INFO]: Label: 1, sensitivity: 0.92, precision: 0.68, specificity: 0.78
+[2026-12-08 21:24:47,584-INFO]: -------------------------------------
+[2026-12-08 21:24:48,428-INFO]: Train Epoch: 8, iteration: 0, Acc:75.0, Loss: 0.5030127167701721
+[2026-12-08 21:24:56,796-INFO]: Train Epoch: 8, iteration: 10, Acc:100.0, Loss: 0.22057661414146423
+[2026-12-08 21:25:05,207-INFO]: Train Epoch: 8, iteration: 20, Acc:100.0, Loss: 0.0851946547627449
+[2026-12-08 21:25:13,804-INFO]: Train Epoch: 8, iteration: 30, Acc:87.5, Loss: 0.3177432715892792
+[2026-12-08 21:25:22,279-INFO]: Train Epoch: 8, iteration: 40, Acc:81.25, Loss: 0.5175200700759888
+[2026-12-08 21:25:30,456-INFO]: Train Epoch: 8, iteration: 50, Acc:81.25, Loss: 0.3455689251422882
+[2026-12-08 21:25:38,717-INFO]: Train Epoch: 8, iteration: 60, Acc:100.0, Loss: 0.09856254607439041
+[2026-12-08 21:25:47,063-INFO]: Train Epoch: 8, iteration: 70, Acc:93.75, Loss: 0.2298525720834732
+[2026-12-08 21:25:50,903-INFO]: Train Epoch: 8, iteration: 75, Acc:75.0, Loss: 0.3271256387233734
+[2026-12-08 21:25:50,903-INFO]: Train Epoch: 8, Loss: 0.0192, Accuracy:88.00
+[2026-12-08 21:25:50,904-INFO]: Label: 0, sensitivity: 0.91, precision: 0.91, specificity: 0.82
+[2026-12-08 21:25:50,904-INFO]: Label: 1, sensitivity: 0.82, precision: 0.82, specificity: 0.91
+[2026-12-08 21:26:05,957-INFO]: Test loss: 0.3548, Accuracy:82.51, Macro-F1:79.38, AUC:0.9254, AvgValMs:49.65
+[2026-12-08 21:26:05,959-INFO]: Label: 0, sensitivity: 0.92, precision: 0.83, specificity: 0.64
+[2026-12-08 21:26:05,960-INFO]: Label: 1, sensitivity: 0.64, precision: 0.80, specificity: 0.92
+[2026-12-08 21:26:05,960-INFO]: -------------------------------------
+[2026-12-08 21:26:06,774-INFO]: Train Epoch: 9, iteration: 0, Acc:81.25, Loss: 0.6093454360961914
+[2026-12-08 21:26:15,153-INFO]: Train Epoch: 9, iteration: 10, Acc:93.75, Loss: 0.1601864993572235
+[2026-12-08 21:26:23,747-INFO]: Train Epoch: 9, iteration: 20, Acc:93.75, Loss: 0.24083396792411804
+[2026-12-08 21:26:32,742-INFO]: Train Epoch: 9, iteration: 30, Acc:81.25, Loss: 0.39187419414520264
+[2026-12-08 21:26:42,381-INFO]: Train Epoch: 9, iteration: 40, Acc:81.25, Loss: 0.39323973655700684
+[2026-12-08 21:26:51,683-INFO]: Train Epoch: 9, iteration: 50, Acc:100.0, Loss: 0.1387389749288559
+[2026-12-08 21:27:00,884-INFO]: Train Epoch: 9, iteration: 60, Acc:81.25, Loss: 0.3473831117153168
+[2026-12-08 21:27:10,089-INFO]: Train Epoch: 9, iteration: 70, Acc:87.5, Loss: 0.27978408336639404
+[2026-12-08 21:27:14,251-INFO]: Train Epoch: 9, iteration: 75, Acc:87.5, Loss: 0.177043154835701
+[2026-12-08 21:27:14,252-INFO]: Train Epoch: 9, Loss: 0.0183, Accuracy:86.92
+[2026-12-08 21:27:14,253-INFO]: Label: 0, sensitivity: 0.91, precision: 0.90, specificity: 0.80
+[2026-12-08 21:27:14,254-INFO]: Label: 1, sensitivity: 0.80, precision: 0.81, specificity: 0.91
+[2026-12-08 21:27:31,463-INFO]: Test loss: 0.3465, Accuracy:81.85, Macro-F1:78.34, AUC:0.9306, AvgValMs:56.76
+[2026-12-08 21:27:31,464-INFO]: Label: 0, sensitivity: 0.93, precision: 0.82, specificity: 0.61
+[2026-12-08 21:27:31,465-INFO]: Label: 1, sensitivity: 0.61, precision: 0.81, specificity: 0.93
+[2026-12-08 21:27:31,465-INFO]: -------------------------------------
+[2026-12-08 21:27:32,314-INFO]: Train Epoch: 10, iteration: 0, Acc:81.25, Loss: 0.301349014043808
+[2026-12-08 21:27:41,468-INFO]: Train Epoch: 10, iteration: 10, Acc:87.5, Loss: 0.30990955233573914
+[2026-12-08 21:27:50,673-INFO]: Train Epoch: 10, iteration: 20, Acc:87.5, Loss: 0.22522176802158356
+[2026-12-08 21:28:00,081-INFO]: Train Epoch: 10, iteration: 30, Acc:87.5, Loss: 0.3749673664569855
+[2026-12-08 21:28:09,207-INFO]: Train Epoch: 10, iteration: 40, Acc:62.5, Loss: 0.5178776383399963
+[2026-12-08 21:28:18,009-INFO]: Train Epoch: 10, iteration: 50, Acc:81.25, Loss: 0.45643144845962524
+[2026-12-08 21:28:26,857-INFO]: Train Epoch: 10, iteration: 60, Acc:81.25, Loss: 0.2794838547706604
+[2026-12-08 21:28:35,946-INFO]: Train Epoch: 10, iteration: 70, Acc:87.5, Loss: 0.34472131729125977
+[2026-12-08 21:28:40,091-INFO]: Train Epoch: 10, iteration: 75, Acc:75.0, Loss: 0.4448843002319336
+[2026-12-08 21:28:40,092-INFO]: Train Epoch: 10, Loss: 0.0184, Accuracy:88.58
+[2026-12-08 21:28:40,093-INFO]: Label: 0, sensitivity: 0.92, precision: 0.91, specificity: 0.82
+[2026-12-08 21:28:40,093-INFO]: Label: 1, sensitivity: 0.82, precision: 0.84, specificity: 0.92
+[2026-12-08 21:28:57,138-INFO]: Test loss: 0.3352, Accuracy:84.16, Macro-F1:83.24, AUC:0.9370, AvgValMs:56.23
+[2026-12-08 21:28:57,139-INFO]: Label: 0, sensitivity: 0.81, precision: 0.94, specificity: 0.89
+[2026-12-08 21:28:57,140-INFO]: Label: 1, sensitivity: 0.89, precision: 0.71, specificity: 0.81
+[2026-12-08 21:28:57,140-INFO]: -------------------------------------
+[2026-12-08 21:28:57,971-INFO]: Train Epoch: 11, iteration: 0, Acc:50.0, Loss: 0.625383734703064
+[2026-12-08 21:29:06,709-INFO]: Train Epoch: 11, iteration: 10, Acc:81.25, Loss: 0.29016655683517456
+[2026-12-08 21:29:15,562-INFO]: Train Epoch: 11, iteration: 20, Acc:93.75, Loss: 0.13365259766578674
+[2026-12-08 21:29:23,921-INFO]: Train Epoch: 11, iteration: 30, Acc:100.0, Loss: 0.13935133814811707
+[2026-12-08 21:29:32,125-INFO]: Train Epoch: 11, iteration: 40, Acc:87.5, Loss: 0.1464885175228119
+[2026-12-08 21:29:40,310-INFO]: Train Epoch: 11, iteration: 50, Acc:68.75, Loss: 0.4481431841850281
+[2026-12-08 21:29:49,110-INFO]: Train Epoch: 11, iteration: 60, Acc:100.0, Loss: 0.0969863310456276
+[2026-12-08 21:29:57,801-INFO]: Train Epoch: 11, iteration: 70, Acc:75.0, Loss: 0.4222002327442169
+[2026-12-08 21:30:01,779-INFO]: Train Epoch: 11, iteration: 75, Acc:100.0, Loss: 0.10950405895709991
+[2026-12-08 21:30:01,779-INFO]: Train Epoch: 11, Loss: 0.0181, Accuracy:86.75
+[2026-12-08 21:30:01,780-INFO]: Label: 0, sensitivity: 0.91, precision: 0.89, specificity: 0.79
+[2026-12-08 21:30:01,780-INFO]: Label: 1, sensitivity: 0.79, precision: 0.81, specificity: 0.91
+[2026-12-08 21:30:16,727-INFO]: Test loss: 0.3241, Accuracy:83.83, Macro-F1:81.67, AUC:0.9393, AvgValMs:49.30
+[2026-12-08 21:30:16,729-INFO]: Label: 0, sensitivity: 0.89, precision: 0.86, specificity: 0.73
+[2026-12-08 21:30:16,729-INFO]: Label: 1, sensitivity: 0.73, precision: 0.78, specificity: 0.89
+[2026-12-08 21:30:16,730-INFO]: -------------------------------------
+[2026-12-08 21:30:17,527-INFO]: Train Epoch: 12, iteration: 0, Acc:93.75, Loss: 0.18276123702526093
+[2026-12-08 21:30:26,171-INFO]: Train Epoch: 12, iteration: 10, Acc:93.75, Loss: 0.16143836081027985
+[2026-12-08 21:30:34,824-INFO]: Train Epoch: 12, iteration: 20, Acc:100.0, Loss: 0.03282219171524048
+[2026-12-08 21:30:43,286-INFO]: Train Epoch: 12, iteration: 30, Acc:93.75, Loss: 0.2816340923309326
+[2026-12-08 21:30:51,854-INFO]: Train Epoch: 12, iteration: 40, Acc:93.75, Loss: 0.22139741480350494
+[2026-12-08 21:31:00,151-INFO]: Train Epoch: 12, iteration: 50, Acc:81.25, Loss: 0.31554895639419556
+[2026-12-08 21:31:08,985-INFO]: Train Epoch: 12, iteration: 60, Acc:87.5, Loss: 0.2972143590450287
+[2026-12-08 21:31:17,984-INFO]: Train Epoch: 12, iteration: 70, Acc:81.25, Loss: 0.29909536242485046
+[2026-12-08 21:31:21,910-INFO]: Train Epoch: 12, iteration: 75, Acc:100.0, Loss: 0.13399143517017365
+[2026-12-08 21:31:21,910-INFO]: Train Epoch: 12, Loss: 0.0164, Accuracy:89.65
+[2026-12-08 21:31:21,912-INFO]: Label: 0, sensitivity: 0.93, precision: 0.91, specificity: 0.82
+[2026-12-08 21:31:21,912-INFO]: Label: 1, sensitivity: 0.82, precision: 0.87, specificity: 0.93
+[2026-12-08 21:31:42,117-INFO]: Test loss: 0.3230, Accuracy:84.16, Macro-F1:82.09, AUC:0.9322, AvgValMs:66.64
+[2026-12-08 21:31:42,120-INFO]: Label: 0, sensitivity: 0.89, precision: 0.87, specificity: 0.74
+[2026-12-08 21:31:42,120-INFO]: Label: 1, sensitivity: 0.74, precision: 0.78, specificity: 0.89
+[2026-12-08 21:31:42,120-INFO]: -------------------------------------
+[2026-12-08 21:31:43,056-INFO]: Train Epoch: 13, iteration: 0, Acc:100.0, Loss: 0.115923672914505
+[2026-12-08 21:31:52,260-INFO]: Train Epoch: 13, iteration: 10, Acc:87.5, Loss: 0.27379751205444336
+[2026-12-08 21:32:00,937-INFO]: Train Epoch: 13, iteration: 20, Acc:81.25, Loss: 0.7513925433158875
+[2026-12-08 21:32:08,916-INFO]: Train Epoch: 13, iteration: 30, Acc:93.75, Loss: 0.19040288031101227
+[2026-12-08 21:32:17,025-INFO]: Train Epoch: 13, iteration: 40, Acc:93.75, Loss: 0.12889502942562103
+[2026-12-08 21:32:25,183-INFO]: Train Epoch: 13, iteration: 50, Acc:93.75, Loss: 0.2867946922779083
+[2026-12-08 21:32:33,743-INFO]: Train Epoch: 13, iteration: 60, Acc:93.75, Loss: 0.26394012570381165
+[2026-12-08 21:32:41,914-INFO]: Train Epoch: 13, iteration: 70, Acc:93.75, Loss: 0.14545339345932007
+[2026-12-08 21:32:45,572-INFO]: Train Epoch: 13, iteration: 75, Acc:100.0, Loss: 0.13439111411571503
+[2026-12-08 21:32:45,572-INFO]: Train Epoch: 13, Loss: 0.0160, Accuracy:89.49
+[2026-12-08 21:32:45,573-INFO]: Label: 0, sensitivity: 0.93, precision: 0.91, specificity: 0.83
+[2026-12-08 21:32:45,574-INFO]: Label: 1, sensitivity: 0.83, precision: 0.86, specificity: 0.93
+[2026-12-08 21:33:02,346-INFO]: Test loss: 0.3236, Accuracy:83.83, Macro-F1:81.47, AUC:0.9297, AvgValMs:55.32
+[2026-12-08 21:33:02,348-INFO]: Label: 0, sensitivity: 0.90, precision: 0.86, specificity: 0.71
+[2026-12-08 21:33:02,348-INFO]: Label: 1, sensitivity: 0.71, precision: 0.79, specificity: 0.90
+[2026-12-08 21:33:02,348-INFO]: -------------------------------------
+[2026-12-08 21:33:03,164-INFO]: Train Epoch: 14, iteration: 0, Acc:100.0, Loss: 0.0851544663310051
+[2026-12-08 21:33:11,122-INFO]: Train Epoch: 14, iteration: 10, Acc:93.75, Loss: 0.20020034909248352
+[2026-12-08 21:33:19,656-INFO]: Train Epoch: 14, iteration: 20, Acc:87.5, Loss: 0.31156206130981445
+[2026-12-08 21:33:28,159-INFO]: Train Epoch: 14, iteration: 30, Acc:100.0, Loss: 0.032452814280986786
+[2026-12-08 21:33:37,602-INFO]: Train Epoch: 14, iteration: 40, Acc:87.5, Loss: 0.2721685767173767
+[2026-12-08 21:33:45,932-INFO]: Train Epoch: 14, iteration: 50, Acc:100.0, Loss: 0.11919751763343811
+[2026-12-08 21:33:54,438-INFO]: Train Epoch: 14, iteration: 60, Acc:93.75, Loss: 0.2250446230173111
+[2026-12-08 21:34:02,743-INFO]: Train Epoch: 14, iteration: 70, Acc:93.75, Loss: 0.15888330340385437
+[2026-12-08 21:34:06,520-INFO]: Train Epoch: 14, iteration: 75, Acc:75.0, Loss: 0.556255042552948
+[2026-12-08 21:34:06,520-INFO]: Train Epoch: 14, Loss: 0.0169, Accuracy:89.16
+[2026-12-08 21:34:06,522-INFO]: Label: 0, sensitivity: 0.93, precision: 0.91, specificity: 0.81
+[2026-12-08 21:34:06,522-INFO]: Label: 1, sensitivity: 0.81, precision: 0.86, specificity: 0.93
+[2026-12-08 21:34:22,361-INFO]: Test loss: 0.3191, Accuracy:82.18, Macro-F1:78.23, AUC:0.9377, AvgValMs:52.25
+[2026-12-08 21:34:22,362-INFO]: Label: 0, sensitivity: 0.94, precision: 0.81, specificity: 0.58
+[2026-12-08 21:34:22,363-INFO]: Label: 1, sensitivity: 0.58, precision: 0.85, specificity: 0.94
+[2026-12-08 21:34:22,363-INFO]: -------------------------------------
+[2026-12-08 21:34:23,193-INFO]: Train Epoch: 15, iteration: 0, Acc:87.5, Loss: 0.2053109109401703
+[2026-12-08 21:34:30,892-INFO]: Train Epoch: 15, iteration: 10, Acc:81.25, Loss: 0.5572153925895691
+[2026-12-08 21:34:39,069-INFO]: Train Epoch: 15, iteration: 20, Acc:100.0, Loss: 0.1527605652809143
+[2026-12-08 21:34:47,237-INFO]: Train Epoch: 15, iteration: 30, Acc:93.75, Loss: 0.18720495700836182
+[2026-12-08 21:34:55,446-INFO]: Train Epoch: 15, iteration: 40, Acc:87.5, Loss: 0.5610172152519226
+[2026-12-08 21:35:03,686-INFO]: Train Epoch: 15, iteration: 50, Acc:100.0, Loss: 0.14315606653690338
+[2026-12-08 21:35:11,824-INFO]: Train Epoch: 15, iteration: 60, Acc:93.75, Loss: 0.12446849048137665
+[2026-12-08 21:35:20,065-INFO]: Train Epoch: 15, iteration: 70, Acc:75.0, Loss: 0.6577097773551941
+[2026-12-08 21:35:24,016-INFO]: Train Epoch: 15, iteration: 75, Acc:62.5, Loss: 0.3875039219856262
+[2026-12-08 21:35:24,016-INFO]: Train Epoch: 15, Loss: 0.0163, Accuracy:88.82
+[2026-12-08 21:35:24,017-INFO]: Label: 0, sensitivity: 0.93, precision: 0.90, specificity: 0.80
+[2026-12-08 21:35:24,017-INFO]: Label: 1, sensitivity: 0.80, precision: 0.86, specificity: 0.93
+[2026-12-08 21:35:41,042-INFO]: Test loss: 0.3727, Accuracy:85.48, Macro-F1:84.42, AUC:0.9284, AvgValMs:56.16
+[2026-12-08 21:35:41,045-INFO]: Label: 0, sensitivity: 0.85, precision: 0.93, specificity: 0.87
+[2026-12-08 21:35:41,045-INFO]: Label: 1, sensitivity: 0.87, precision: 0.74, specificity: 0.85
+[2026-12-08 21:35:41,481-INFO]: -------------------------------------
+[2026-12-08 21:35:42,452-INFO]: Train Epoch: 16, iteration: 0, Acc:87.5, Loss: 0.24779322743415833
+[2026-12-08 21:35:50,752-INFO]: Train Epoch: 16, iteration: 10, Acc:87.5, Loss: 0.5015324354171753
+[2026-12-08 21:35:59,057-INFO]: Train Epoch: 16, iteration: 20, Acc:100.0, Loss: 0.08408054709434509
+[2026-12-08 21:36:07,150-INFO]: Train Epoch: 16, iteration: 30, Acc:93.75, Loss: 0.2418627142906189
+[2026-12-08 21:36:15,299-INFO]: Train Epoch: 16, iteration: 40, Acc:87.5, Loss: 0.3865451514720917
+[2026-12-08 21:36:23,549-INFO]: Train Epoch: 16, iteration: 50, Acc:100.0, Loss: 0.16386444866657257
+[2026-12-08 21:36:31,671-INFO]: Train Epoch: 16, iteration: 60, Acc:87.5, Loss: 0.2364792674779892
+[2026-12-08 21:36:39,684-INFO]: Train Epoch: 16, iteration: 70, Acc:93.75, Loss: 0.06566569954156876
+[2026-12-08 21:36:43,310-INFO]: Train Epoch: 16, iteration: 75, Acc:87.5, Loss: 0.19556397199630737
+[2026-12-08 21:36:43,310-INFO]: Train Epoch: 16, Loss: 0.0160, Accuracy:89.98
+[2026-12-08 21:36:43,312-INFO]: Label: 0, sensitivity: 0.94, precision: 0.91, specificity: 0.82
+[2026-12-08 21:36:43,312-INFO]: Label: 1, sensitivity: 0.82, precision: 0.88, specificity: 0.94
+[2026-12-08 21:37:00,001-INFO]: Test loss: 0.3811, Accuracy:86.47, Macro-F1:85.61, AUC:0.9361, AvgValMs:55.05
+[2026-12-08 21:37:00,003-INFO]: Label: 0, sensitivity: 0.84, precision: 0.95, specificity: 0.91
+[2026-12-08 21:37:00,003-INFO]: Label: 1, sensitivity: 0.91, precision: 0.75, specificity: 0.84
+[2026-12-08 21:37:00,003-INFO]: -------------------------------------
+[2026-12-08 21:37:00,821-INFO]: Train Epoch: 17, iteration: 0, Acc:100.0, Loss: 0.11705879867076874
+[2026-12-08 21:37:08,978-INFO]: Train Epoch: 17, iteration: 10, Acc:87.5, Loss: 0.21461397409439087
+[2026-12-08 21:37:17,156-INFO]: Train Epoch: 17, iteration: 20, Acc:75.0, Loss: 0.5695039629936218
+[2026-12-08 21:37:25,648-INFO]: Train Epoch: 17, iteration: 30, Acc:100.0, Loss: 0.16279813647270203
+[2026-12-08 21:37:34,006-INFO]: Train Epoch: 17, iteration: 40, Acc:100.0, Loss: 0.08115331828594208
+[2026-12-08 21:37:42,239-INFO]: Train Epoch: 17, iteration: 50, Acc:100.0, Loss: 0.07972998172044754
+[2026-12-08 21:37:51,039-INFO]: Train Epoch: 17, iteration: 60, Acc:100.0, Loss: 0.050415609031915665
+[2026-12-08 21:37:59,682-INFO]: Train Epoch: 17, iteration: 70, Acc:93.75, Loss: 0.11981456726789474
+[2026-12-08 21:38:03,573-INFO]: Train Epoch: 17, iteration: 75, Acc:100.0, Loss: 0.04675976559519768
+[2026-12-08 21:38:03,574-INFO]: Train Epoch: 17, Loss: 0.0151, Accuracy:90.48
+[2026-12-08 21:38:03,575-INFO]: Label: 0, sensitivity: 0.94, precision: 0.92, specificity: 0.83
+[2026-12-08 21:38:03,575-INFO]: Label: 1, sensitivity: 0.83, precision: 0.88, specificity: 0.94
+[2026-12-08 21:38:21,351-INFO]: Test loss: 0.3657, Accuracy:84.82, Macro-F1:83.38, AUC:0.9371, AvgValMs:58.64
+[2026-12-08 21:38:21,353-INFO]: Label: 0, sensitivity: 0.87, precision: 0.90, specificity: 0.82
+[2026-12-08 21:38:21,354-INFO]: Label: 1, sensitivity: 0.82, precision: 0.76, specificity: 0.87
+[2026-12-08 21:38:21,354-INFO]: -------------------------------------
+[2026-12-08 21:38:22,141-INFO]: Train Epoch: 18, iteration: 0, Acc:100.0, Loss: 0.13352854549884796
+[2026-12-08 21:38:30,014-INFO]: Train Epoch: 18, iteration: 10, Acc:93.75, Loss: 0.11241137236356735
+[2026-12-08 21:38:38,199-INFO]: Train Epoch: 18, iteration: 20, Acc:81.25, Loss: 0.28293949365615845
+[2026-12-08 21:38:46,047-INFO]: Train Epoch: 18, iteration: 30, Acc:100.0, Loss: 0.11216316372156143
+[2026-12-08 21:38:54,182-INFO]: Train Epoch: 18, iteration: 40, Acc:87.5, Loss: 0.22945691645145416
+[2026-12-08 21:39:02,226-INFO]: Train Epoch: 18, iteration: 50, Acc:81.25, Loss: 0.2150205671787262
+[2026-12-08 21:39:10,188-INFO]: Train Epoch: 18, iteration: 60, Acc:100.0, Loss: 0.10142773389816284
+[2026-12-08 21:39:18,358-INFO]: Train Epoch: 18, iteration: 70, Acc:100.0, Loss: 0.08432432264089584
+[2026-12-08 21:39:22,048-INFO]: Train Epoch: 18, iteration: 75, Acc:87.5, Loss: 0.22717489302158356
+[2026-12-08 21:39:22,048-INFO]: Train Epoch: 18, Loss: 0.0137, Accuracy:91.31
+[2026-12-08 21:39:22,050-INFO]: Label: 0, sensitivity: 0.95, precision: 0.92, specificity: 0.84
+[2026-12-08 21:39:22,050-INFO]: Label: 1, sensitivity: 0.84, precision: 0.89, specificity: 0.95
+[2026-12-08 21:39:37,717-INFO]: Test loss: 0.3456, Accuracy:84.16, Macro-F1:81.80, AUC:0.9373, AvgValMs:51.68
+[2026-12-08 21:39:37,719-INFO]: Label: 0, sensitivity: 0.91, precision: 0.86, specificity: 0.71
+[2026-12-08 21:39:37,719-INFO]: Label: 1, sensitivity: 0.71, precision: 0.80, specificity: 0.91
+[2026-12-08 21:39:37,719-INFO]: -------------------------------------
+[2026-12-08 21:39:38,567-INFO]: Train Epoch: 19, iteration: 0, Acc:100.0, Loss: 0.09721498191356659
+[2026-12-08 21:39:46,291-INFO]: Train Epoch: 19, iteration: 10, Acc:100.0, Loss: 0.10696278512477875
+[2026-12-08 21:39:54,130-INFO]: Train Epoch: 19, iteration: 20, Acc:68.75, Loss: 0.4514632523059845
+[2026-12-08 21:40:01,959-INFO]: Train Epoch: 19, iteration: 30, Acc:100.0, Loss: 0.06843669712543488
+[2026-12-08 21:40:09,857-INFO]: Train Epoch: 19, iteration: 40, Acc:93.75, Loss: 0.13498379290103912
+[2026-12-08 21:40:17,814-INFO]: Train Epoch: 19, iteration: 50, Acc:100.0, Loss: 0.10866808891296387
+[2026-12-08 21:40:25,732-INFO]: Train Epoch: 19, iteration: 60, Acc:87.5, Loss: 0.25171008706092834
+[2026-12-08 21:40:33,793-INFO]: Train Epoch: 19, iteration: 70, Acc:87.5, Loss: 0.1724383533000946
+[2026-12-08 21:40:37,469-INFO]: Train Epoch: 19, iteration: 75, Acc:100.0, Loss: 0.11106281727552414
+[2026-12-08 21:40:37,469-INFO]: Train Epoch: 19, Loss: 0.0135, Accuracy:90.98
+[2026-12-08 21:40:37,470-INFO]: Label: 0, sensitivity: 0.95, precision: 0.92, specificity: 0.84
+[2026-12-08 21:40:37,471-INFO]: Label: 1, sensitivity: 0.84, precision: 0.89, specificity: 0.95
+[2026-12-08 21:40:54,299-INFO]: Test loss: 0.3419, Accuracy:86.47, Macro-F1:85.03, AUC:0.9416, AvgValMs:55.51
+[2026-12-08 21:40:54,301-INFO]: Label: 0, sensitivity: 0.89, precision: 0.90, specificity: 0.82
+[2026-12-08 21:40:54,301-INFO]: Label: 1, sensitivity: 0.82, precision: 0.79, specificity: 0.89
+[2026-12-08 21:40:54,301-INFO]: -------------------------------------
+[2026-12-08 21:40:55,095-INFO]: Train Epoch: 20, iteration: 0, Acc:93.75, Loss: 0.20981281995773315
+[2026-12-08 21:41:02,789-INFO]: Train Epoch: 20, iteration: 10, Acc:93.75, Loss: 0.10339893400669098
+[2026-12-08 21:41:10,612-INFO]: Train Epoch: 20, iteration: 20, Acc:81.25, Loss: 0.282344788312912
+[2026-12-08 21:41:18,251-INFO]: Train Epoch: 20, iteration: 30, Acc:81.25, Loss: 0.4253048598766327
+[2026-12-08 21:41:26,093-INFO]: Train Epoch: 20, iteration: 40, Acc:93.75, Loss: 0.1342579573392868
+[2026-12-08 21:41:34,161-INFO]: Train Epoch: 20, iteration: 50, Acc:87.5, Loss: 0.3781890869140625
+[2026-12-08 21:41:42,331-INFO]: Train Epoch: 20, iteration: 60, Acc:87.5, Loss: 0.3830706477165222
+[2026-12-08 21:41:50,583-INFO]: Train Epoch: 20, iteration: 70, Acc:93.75, Loss: 0.17802715301513672
+[2026-12-08 21:41:54,066-INFO]: Train Epoch: 20, iteration: 75, Acc:62.5, Loss: 0.44317272305488586
+[2026-12-08 21:41:54,066-INFO]: Train Epoch: 20, Loss: 0.0124, Accuracy:92.05
+[2026-12-08 21:41:54,066-INFO]: Label: 0, sensitivity: 0.96, precision: 0.93, specificity: 0.85
+[2026-12-08 21:41:54,066-INFO]: Label: 1, sensitivity: 0.85, precision: 0.91, specificity: 0.96
+[2026-12-08 21:42:10,145-INFO]: Test loss: 0.3949, Accuracy:86.14, Macro-F1:84.70, AUC:0.9281, AvgValMs:53.04
+[2026-12-08 21:42:10,146-INFO]: Label: 0, sensitivity: 0.88, precision: 0.90, specificity: 0.82
+[2026-12-08 21:42:10,147-INFO]: Label: 1, sensitivity: 0.82, precision: 0.79, specificity: 0.88
+[2026-12-08 21:42:10,147-INFO]: -------------------------------------
+[2026-12-08 21:42:10,967-INFO]: Train Epoch: 21, iteration: 0, Acc:100.0, Loss: 0.06782691180706024
+[2026-12-08 21:42:18,624-INFO]: Train Epoch: 21, iteration: 10, Acc:93.75, Loss: 0.12751077115535736
+[2026-12-08 21:42:26,399-INFO]: Train Epoch: 21, iteration: 20, Acc:87.5, Loss: 0.1572878658771515
+[2026-12-08 21:42:34,164-INFO]: Train Epoch: 21, iteration: 30, Acc:93.75, Loss: 0.3936244249343872
+[2026-12-08 21:42:42,023-INFO]: Train Epoch: 21, iteration: 40, Acc:81.25, Loss: 0.24620471894741058
+[2026-12-08 21:42:50,175-INFO]: Train Epoch: 21, iteration: 50, Acc:100.0, Loss: 0.09851517528295517
+[2026-12-08 21:42:58,150-INFO]: Train Epoch: 21, iteration: 60, Acc:87.5, Loss: 0.2810300886631012
+[2026-12-08 21:43:06,294-INFO]: Train Epoch: 21, iteration: 70, Acc:100.0, Loss: 0.0319817028939724
+[2026-12-08 21:43:09,977-INFO]: Train Epoch: 21, iteration: 75, Acc:87.5, Loss: 0.20670869946479797
+[2026-12-08 21:43:09,978-INFO]: Train Epoch: 21, Loss: 0.0124, Accuracy:91.64
+[2026-12-08 21:43:09,979-INFO]: Label: 0, sensitivity: 0.94, precision: 0.93, specificity: 0.87
+[2026-12-08 21:43:09,979-INFO]: Label: 1, sensitivity: 0.87, precision: 0.88, specificity: 0.94
+[2026-12-08 21:43:25,878-INFO]: Test loss: 0.3788, Accuracy:86.14, Macro-F1:84.56, AUC:0.9329, AvgValMs:52.45
+[2026-12-08 21:43:25,880-INFO]: Label: 0, sensitivity: 0.89, precision: 0.89, specificity: 0.80
+[2026-12-08 21:43:25,881-INFO]: Label: 1, sensitivity: 0.80, precision: 0.80, specificity: 0.89
+[2026-12-08 21:43:25,881-INFO]: -------------------------------------
+[2026-12-08 21:43:26,716-INFO]: Train Epoch: 22, iteration: 0, Acc:93.75, Loss: 0.18186180293560028
+[2026-12-08 21:43:34,548-INFO]: Train Epoch: 22, iteration: 10, Acc:87.5, Loss: 0.2653675377368927
+[2026-12-08 21:43:42,130-INFO]: Train Epoch: 22, iteration: 20, Acc:93.75, Loss: 0.11701973527669907
+[2026-12-08 21:43:49,914-INFO]: Train Epoch: 22, iteration: 30, Acc:93.75, Loss: 0.2875213921070099
+[2026-12-08 21:43:57,910-INFO]: Train Epoch: 22, iteration: 40, Acc:93.75, Loss: 0.1428035944700241
+[2026-12-08 21:44:06,380-INFO]: Train Epoch: 22, iteration: 50, Acc:100.0, Loss: 0.028113624081015587
+[2026-12-08 21:44:14,390-INFO]: Train Epoch: 22, iteration: 60, Acc:93.75, Loss: 0.20290179550647736
+[2026-12-08 21:44:22,297-INFO]: Train Epoch: 22, iteration: 70, Acc:93.75, Loss: 0.17693540453910828
+[2026-12-08 21:44:25,857-INFO]: Train Epoch: 22, iteration: 75, Acc:100.0, Loss: 0.06514009833335876
+[2026-12-08 21:44:25,857-INFO]: Train Epoch: 22, Loss: 0.0115, Accuracy:92.30
+[2026-12-08 21:44:25,859-INFO]: Label: 0, sensitivity: 0.95, precision: 0.94, specificity: 0.88
+[2026-12-08 21:44:25,859-INFO]: Label: 1, sensitivity: 0.88, precision: 0.89, specificity: 0.95
+[2026-12-08 21:44:42,579-INFO]: Test loss: 0.3716, Accuracy:86.14, Macro-F1:84.83, AUC:0.9373, AvgValMs:55.15
+[2026-12-08 21:44:42,581-INFO]: Label: 0, sensitivity: 0.88, precision: 0.91, specificity: 0.83
+[2026-12-08 21:44:42,581-INFO]: Label: 1, sensitivity: 0.83, precision: 0.77, specificity: 0.88
+[2026-12-08 21:44:42,582-INFO]: -------------------------------------
+[2026-12-08 21:44:43,471-INFO]: Train Epoch: 23, iteration: 0, Acc:93.75, Loss: 0.14325562119483948
+[2026-12-08 21:44:51,547-INFO]: Train Epoch: 23, iteration: 10, Acc:93.75, Loss: 0.13349628448486328
+[2026-12-08 21:44:59,651-INFO]: Train Epoch: 23, iteration: 20, Acc:87.5, Loss: 0.22040008008480072
+[2026-12-08 21:45:08,645-INFO]: Train Epoch: 23, iteration: 30, Acc:100.0, Loss: 0.11048834770917892
+[2026-12-08 21:45:17,527-INFO]: Train Epoch: 23, iteration: 40, Acc:93.75, Loss: 0.12655878067016602
+[2026-12-08 21:45:25,612-INFO]: Train Epoch: 23, iteration: 50, Acc:93.75, Loss: 0.18438568711280823
+[2026-12-08 21:45:33,709-INFO]: Train Epoch: 23, iteration: 60, Acc:87.5, Loss: 0.18986406922340393
+[2026-12-08 21:45:41,778-INFO]: Train Epoch: 23, iteration: 70, Acc:100.0, Loss: 0.09907713532447815
+[2026-12-08 21:45:45,450-INFO]: Train Epoch: 23, iteration: 75, Acc:100.0, Loss: 0.02075718343257904
+[2026-12-08 21:45:45,450-INFO]: Train Epoch: 23, Loss: 0.0109, Accuracy:93.13
+[2026-12-08 21:45:45,450-INFO]: Label: 0, sensitivity: 0.95, precision: 0.94, specificity: 0.89
+[2026-12-08 21:45:45,451-INFO]: Label: 1, sensitivity: 0.89, precision: 0.91, specificity: 0.95
+[2026-12-08 21:46:01,885-INFO]: Test loss: 0.3919, Accuracy:86.14, Macro-F1:84.48, AUC:0.9363, AvgValMs:54.22
+[2026-12-08 21:46:01,887-INFO]: Label: 0, sensitivity: 0.90, precision: 0.89, specificity: 0.79
+[2026-12-08 21:46:01,887-INFO]: Label: 1, sensitivity: 0.79, precision: 0.80, specificity: 0.90
+[2026-12-08 21:46:01,888-INFO]: -------------------------------------
+[2026-12-08 21:46:02,769-INFO]: Train Epoch: 24, iteration: 0, Acc:93.75, Loss: 0.3298457860946655
+[2026-12-08 21:46:10,635-INFO]: Train Epoch: 24, iteration: 10, Acc:100.0, Loss: 0.08446195721626282
+[2026-12-08 21:46:18,884-INFO]: Train Epoch: 24, iteration: 20, Acc:93.75, Loss: 0.10015304386615753
+[2026-12-08 21:46:27,009-INFO]: Train Epoch: 24, iteration: 30, Acc:81.25, Loss: 0.4559187889099121
+[2026-12-08 21:46:35,225-INFO]: Train Epoch: 24, iteration: 40, Acc:87.5, Loss: 0.33192679286003113
+[2026-12-08 21:46:43,792-INFO]: Train Epoch: 24, iteration: 50, Acc:93.75, Loss: 0.0776098445057869
+[2026-12-08 21:46:52,486-INFO]: Train Epoch: 24, iteration: 60, Acc:100.0, Loss: 0.1009853184223175
+[2026-12-08 21:47:01,079-INFO]: Train Epoch: 24, iteration: 70, Acc:100.0, Loss: 0.04363280162215233
+[2026-12-08 21:47:04,713-INFO]: Train Epoch: 24, iteration: 75, Acc:87.5, Loss: 0.23116254806518555
+[2026-12-08 21:47:04,714-INFO]: Train Epoch: 24, Loss: 0.0104, Accuracy:93.96
+[2026-12-08 21:47:04,715-INFO]: Label: 0, sensitivity: 0.96, precision: 0.95, specificity: 0.90
+[2026-12-08 21:47:04,715-INFO]: Label: 1, sensitivity: 0.90, precision: 0.92, specificity: 0.96
+[2026-12-08 21:47:22,182-INFO]: Test loss: 0.4039, Accuracy:85.81, Macro-F1:84.44, AUC:0.9350, AvgValMs:57.62
+[2026-12-08 21:47:22,183-INFO]: Label: 0, sensitivity: 0.88, precision: 0.91, specificity: 0.83
+[2026-12-08 21:47:22,184-INFO]: Label: 1, sensitivity: 0.83, precision: 0.77, specificity: 0.88
+[2026-12-08 21:47:22,184-INFO]: -------------------------------------
+[2026-12-08 21:47:23,018-INFO]: Train Epoch: 25, iteration: 0, Acc:81.25, Loss: 0.3107466995716095
+[2026-12-08 21:47:31,173-INFO]: Train Epoch: 25, iteration: 10, Acc:100.0, Loss: 0.030242618173360825
+[2026-12-08 21:47:39,408-INFO]: Train Epoch: 25, iteration: 20, Acc:93.75, Loss: 0.2382984608411789
+[2026-12-08 21:47:47,588-INFO]: Train Epoch: 25, iteration: 30, Acc:87.5, Loss: 0.30016079545021057
+[2026-12-08 21:47:55,977-INFO]: Train Epoch: 25, iteration: 40, Acc:100.0, Loss: 0.09218844771385193
+[2026-12-08 21:48:04,587-INFO]: Train Epoch: 25, iteration: 50, Acc:87.5, Loss: 0.2786160111427307
+[2026-12-08 21:48:13,153-INFO]: Train Epoch: 25, iteration: 60, Acc:87.5, Loss: 0.17667041718959808
+[2026-12-08 21:48:21,158-INFO]: Train Epoch: 25, iteration: 70, Acc:93.75, Loss: 0.12254902720451355
+[2026-12-08 21:48:24,824-INFO]: Train Epoch: 25, iteration: 75, Acc:100.0, Loss: 0.018759097903966904
+[2026-12-08 21:48:24,824-INFO]: Train Epoch: 25, Loss: 0.0108, Accuracy:93.54
+[2026-12-08 21:48:24,825-INFO]: Label: 0, sensitivity: 0.95, precision: 0.95, specificity: 0.90
+[2026-12-08 21:48:24,825-INFO]: Label: 1, sensitivity: 0.90, precision: 0.91, specificity: 0.95
+[2026-12-08 21:48:40,065-INFO]: Test loss: 0.3871, Accuracy:85.15, Macro-F1:83.64, AUC:0.9369, AvgValMs:50.27
+[2026-12-08 21:48:40,067-INFO]: Label: 0, sensitivity: 0.88, precision: 0.90, specificity: 0.81
+[2026-12-08 21:48:40,068-INFO]: Label: 1, sensitivity: 0.81, precision: 0.77, specificity: 0.88
+[2026-12-08 21:48:40,068-INFO]: -------------------------------------
+[2026-12-08 21:48:40,881-INFO]: Train Epoch: 26, iteration: 0, Acc:93.75, Loss: 0.32233935594558716
+[2026-12-08 21:48:48,744-INFO]: Train Epoch: 26, iteration: 10, Acc:87.5, Loss: 0.1850687861442566
+[2026-12-08 21:48:56,398-INFO]: Train Epoch: 26, iteration: 20, Acc:100.0, Loss: 0.03927313908934593
+[2026-12-08 21:49:04,310-INFO]: Train Epoch: 26, iteration: 30, Acc:87.5, Loss: 0.32254692912101746
+[2026-12-08 21:49:12,218-INFO]: Train Epoch: 26, iteration: 40, Acc:100.0, Loss: 0.051719535142183304
+[2026-12-08 21:49:20,169-INFO]: Train Epoch: 26, iteration: 50, Acc:100.0, Loss: 0.04337259754538536
+[2026-12-08 21:49:28,102-INFO]: Train Epoch: 26, iteration: 60, Acc:87.5, Loss: 0.242389515042305
+[2026-12-08 21:49:35,948-INFO]: Train Epoch: 26, iteration: 70, Acc:93.75, Loss: 0.16075465083122253
+[2026-12-08 21:49:39,533-INFO]: Train Epoch: 26, iteration: 75, Acc:87.5, Loss: 0.16155262291431427
+[2026-12-08 21:49:39,534-INFO]: Train Epoch: 26, Loss: 0.0101, Accuracy:93.79
+[2026-12-08 21:49:39,536-INFO]: Label: 0, sensitivity: 0.96, precision: 0.95, specificity: 0.89
+[2026-12-08 21:49:39,536-INFO]: Label: 1, sensitivity: 0.89, precision: 0.92, specificity: 0.96
+[2026-12-08 21:49:54,772-INFO]: Test loss: 0.3911, Accuracy:86.14, Macro-F1:84.70, AUC:0.9367, AvgValMs:50.27
+[2026-12-08 21:49:54,774-INFO]: Label: 0, sensitivity: 0.88, precision: 0.90, specificity: 0.82
+[2026-12-08 21:49:54,774-INFO]: Label: 1, sensitivity: 0.82, precision: 0.79, specificity: 0.88
+[2026-12-08 21:49:54,774-INFO]: -------------------------------------
+[2026-12-08 21:49:55,567-INFO]: Train Epoch: 27, iteration: 0, Acc:93.75, Loss: 0.1498619019985199
+[2026-12-08 21:50:03,307-INFO]: Train Epoch: 27, iteration: 10, Acc:93.75, Loss: 0.1262604296207428
+[2026-12-08 21:50:11,117-INFO]: Train Epoch: 27, iteration: 20, Acc:100.0, Loss: 0.11526019126176834
+[2026-12-08 21:50:18,819-INFO]: Train Epoch: 27, iteration: 30, Acc:93.75, Loss: 0.303939551115036
+[2026-12-08 21:50:26,842-INFO]: Train Epoch: 27, iteration: 40, Acc:100.0, Loss: 0.04509883001446724
+[2026-12-08 21:50:34,833-INFO]: Train Epoch: 27, iteration: 50, Acc:93.75, Loss: 0.3572520315647125
+[2026-12-08 21:50:43,352-INFO]: Train Epoch: 27, iteration: 60, Acc:100.0, Loss: 0.09091731160879135
+[2026-12-08 21:50:51,676-INFO]: Train Epoch: 27, iteration: 70, Acc:93.75, Loss: 0.15928417444229126
+[2026-12-08 21:50:55,437-INFO]: Train Epoch: 27, iteration: 75, Acc:100.0, Loss: 0.10065252333879471
+[2026-12-08 21:50:55,438-INFO]: Train Epoch: 27, Loss: 0.0106, Accuracy:94.21
+[2026-12-08 21:50:55,439-INFO]: Label: 0, sensitivity: 0.95, precision: 0.96, specificity: 0.92
+[2026-12-08 21:50:55,439-INFO]: Label: 1, sensitivity: 0.92, precision: 0.91, specificity: 0.95
+[2026-12-08 21:51:12,295-INFO]: Test loss: 0.3876, Accuracy:85.48, Macro-F1:83.90, AUC:0.9367, AvgValMs:55.60
+[2026-12-08 21:51:12,297-INFO]: Label: 0, sensitivity: 0.88, precision: 0.89, specificity: 0.80
+[2026-12-08 21:51:12,297-INFO]: Label: 1, sensitivity: 0.80, precision: 0.78, specificity: 0.88
+[2026-12-08 21:51:12,298-INFO]: -------------------------------------
+[2026-12-08 21:51:13,102-INFO]: Train Epoch: 28, iteration: 0, Acc:93.75, Loss: 0.20153827965259552
+[2026-12-08 21:51:21,127-INFO]: Train Epoch: 28, iteration: 10, Acc:87.5, Loss: 0.18262094259262085
+[2026-12-08 21:51:29,321-INFO]: Train Epoch: 28, iteration: 20, Acc:93.75, Loss: 0.33095377683639526
+[2026-12-08 21:51:37,465-INFO]: Train Epoch: 28, iteration: 30, Acc:93.75, Loss: 0.16002316772937775
+[2026-12-08 21:51:45,593-INFO]: Train Epoch: 28, iteration: 40, Acc:87.5, Loss: 0.20271900296211243
+[2026-12-08 21:51:53,711-INFO]: Train Epoch: 28, iteration: 50, Acc:100.0, Loss: 0.05630544200539589
+[2026-12-08 21:52:01,956-INFO]: Train Epoch: 28, iteration: 60, Acc:93.75, Loss: 0.09059236198663712
+[2026-12-08 21:52:10,191-INFO]: Train Epoch: 28, iteration: 70, Acc:87.5, Loss: 0.2555748522281647
+[2026-12-08 21:52:13,963-INFO]: Train Epoch: 28, iteration: 75, Acc:100.0, Loss: 0.06873207539319992
+[2026-12-08 21:52:13,964-INFO]: Train Epoch: 28, Loss: 0.0105, Accuracy:93.05
+[2026-12-08 21:52:13,965-INFO]: Label: 0, sensitivity: 0.95, precision: 0.95, specificity: 0.89
+[2026-12-08 21:52:13,966-INFO]: Label: 1, sensitivity: 0.89, precision: 0.90, specificity: 0.95
+[2026-12-08 21:52:31,075-INFO]: Test loss: 0.3880, Accuracy:86.14, Macro-F1:84.70, AUC:0.9374, AvgValMs:56.44
+[2026-12-08 21:52:31,077-INFO]: Label: 0, sensitivity: 0.88, precision: 0.90, specificity: 0.82
+[2026-12-08 21:52:31,078-INFO]: Label: 1, sensitivity: 0.82, precision: 0.79, specificity: 0.88
+[2026-12-08 21:52:31,078-INFO]: -------------------------------------
+[2026-12-08 21:52:31,969-INFO]: Train Epoch: 29, iteration: 0, Acc:81.25, Loss: 0.4169809818267822
+[2026-12-08 21:52:39,998-INFO]: Train Epoch: 29, iteration: 10, Acc:75.0, Loss: 0.3219103515148163
+[2026-12-08 21:52:48,183-INFO]: Train Epoch: 29, iteration: 20, Acc:93.75, Loss: 0.10397300869226456
+[2026-12-08 21:52:56,170-INFO]: Train Epoch: 29, iteration: 30, Acc:87.5, Loss: 0.3678357005119324
+[2026-12-08 21:53:04,189-INFO]: Train Epoch: 29, iteration: 40, Acc:87.5, Loss: 0.23136985301971436
+[2026-12-08 21:53:12,357-INFO]: Train Epoch: 29, iteration: 50, Acc:100.0, Loss: 0.05349796637892723
+[2026-12-08 21:53:20,982-INFO]: Train Epoch: 29, iteration: 60, Acc:93.75, Loss: 0.22964350879192352
+[2026-12-08 21:53:29,761-INFO]: Train Epoch: 29, iteration: 70, Acc:93.75, Loss: 0.10431469976902008
+[2026-12-08 21:53:33,477-INFO]: Train Epoch: 29, iteration: 75, Acc:100.0, Loss: 0.10849781334400177
+[2026-12-08 21:53:33,478-INFO]: Train Epoch: 29, Loss: 0.0108, Accuracy:93.54
+[2026-12-08 21:53:33,479-INFO]: Label: 0, sensitivity: 0.96, precision: 0.95, specificity: 0.89
+[2026-12-08 21:53:33,479-INFO]: Label: 1, sensitivity: 0.89, precision: 0.91, specificity: 0.96
+[2026-12-08 21:53:50,715-INFO]: Test loss: 0.3878, Accuracy:85.81, Macro-F1:84.30, AUC:0.9373, AvgValMs:56.87
+[2026-12-08 21:53:50,717-INFO]: Label: 0, sensitivity: 0.88, precision: 0.90, specificity: 0.81
+[2026-12-08 21:53:50,718-INFO]: Label: 1, sensitivity: 0.81, precision: 0.78, specificity: 0.88
+[2026-12-08 21:53:51,085-INFO]: -------------------------------------
+[2026-12-08 21:53:51,088-INFO]: Saved metrics summary -> result/ablation/ulna_swin_b\2026-12-08-21-14\metrics_summary.json

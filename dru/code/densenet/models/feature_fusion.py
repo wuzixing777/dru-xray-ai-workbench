@@ -18,11 +18,24 @@ class FeatureFusion(nn.Module):
 
         for param in self.uald.parameters():
             param.requires_grad = False
+        self.uald.eval()
 
+    def train(self, mode: bool = True):
+        super().train(mode)
+        self.uald.eval()
+        return self
 
     def forward(self, x: Tensor, x_ = None) -> Tensor:
         if x_ is not None:
-            middle_feature = self.uald(x_)['local_middle_feature']
+            with torch.no_grad():
+                if x_.size(0) > 4:
+                    feats = [
+                        self.uald(chunk)['local_middle_feature']
+                        for chunk in x_.split(4, dim=0)
+                    ]
+                    middle_feature = torch.cat(feats, dim=0)
+                else:
+                    middle_feature = self.uald(x_)['local_middle_feature']
             middle_feature = self.conv(middle_feature)
         else:
             middle_feature = None

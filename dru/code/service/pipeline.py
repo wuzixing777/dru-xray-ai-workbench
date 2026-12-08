@@ -96,9 +96,11 @@ class DRUPipeline:
         self,
         config: Optional[PipelineConfig] = None,
         backend: Literal["pytorch", "onnx"] = "pytorch",
+        precision: Literal["fp32", "fp16"] = "fp32",
     ) -> None:
         self.cfg = config or PipelineConfig()
         self.backend = backend
+        self.precision = precision
         self.device = torch.device(
             self.cfg.device if torch.cuda.is_available() else "cpu"
         )
@@ -160,10 +162,11 @@ class DRUPipeline:
         onnx_dir = self.cfg.onnx_dir
 
         def _make_session(name: str) -> ort.InferenceSession:
-            model_path = onnx_dir / f"{name}.onnx"
+            suffix = "_fp16" if self.precision == "fp16" else ""
+            model_path = onnx_dir / f"{name}{suffix}.onnx"
             if not model_path.exists():
                 raise FileNotFoundError(
-                    f"ONNX model not found: {model_path}. Run `python -m service.export_onnx` first."
+                    f"ONNX model not found: {model_path}. Run `python -m service.export_onnx --fp16` first."
                 )
             return ort.InferenceSession(str(model_path), providers=providers)
 
@@ -282,10 +285,12 @@ class DRUPipeline:
         else:
             with torch.no_grad():
                 inp_t = torch.from_numpy(batch_inp).to(self.device)
-                out = self.seg_model(inp_t)
-                if isinstance(out, (list, tuple)):
-                    out = out[-1]
-                probs_batch = F.softmax(out, dim=1).cpu().numpy()
+                use_amp = self.precision == "fp16" and self.device.type == "cuda"
+                with torch.amp.autocast(device_type="cuda", dtype=torch.float16, enabled=use_amp):
+                    out = self.seg_model(inp_t)
+                    if isinstance(out, (list, tuple)):
+                        out = out[-1]
+                    probs_batch = F.softmax(out.float(), dim=1).cpu().numpy()
 
         # Matches nested_unet/make_img_lbl.py: ["Background", "Ulna", "Radius"]
         bone_class_map = {1: "ulna", 2: "radius"}
@@ -345,12 +350,14 @@ class DRUPipeline:
         else:
             model = self.radius_model if bone_type == "radius" else self.ulna_model
             with torch.no_grad():
-                if hasattr(model, "uald"):
-                    uald_t = torch.from_numpy(uald_batch).to(self.device)
-                    logits = model(inp_batch.to(self.device), uald_t)
-                else:
-                    logits = model(inp_batch.to(self.device))
-                probs_batch = F.softmax(logits, dim=1).cpu().numpy()
+                use_amp = self.precision == "fp16" and self.device.type == "cuda"
+                with torch.amp.autocast(device_type="cuda", dtype=torch.float16, enabled=use_amp):
+                    if hasattr(model, "uald"):
+                        uald_t = torch.from_numpy(uald_batch).to(self.device)
+                        logits = model(inp_batch.to(self.device), uald_t)
+                    else:
+                        logits = model(inp_batch.to(self.device))
+                    probs_batch = F.softmax(logits.float(), dim=1).cpu().numpy()
 
         for idx, probs in zip(valid_indices, probs_batch):
             label = int(np.argmax(probs))

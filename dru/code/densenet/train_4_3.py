@@ -1,8 +1,10 @@
 import os
 import json
+import time
 import torch
 import albumentations as A
 from albumentations.pytorch.transforms import ToTensorV2
+from sklearn.metrics import f1_score, roc_auc_score
 from models.factory import build_classifier, save_classifier_checkpoint
 from models.feature_fusion import FeatureFusion
 from train_utils import utils
@@ -56,6 +58,8 @@ def evaluate(model, criterion, dataloader_val, device, epoch, log, writer, num_c
     total_loss = 0
     total_correct = 0
     conf_matrix = torch.zeros(num_classes, num_classes)
+    y_true, y_pred, y_prob = [], [], []
+    t_val0 = time.perf_counter()
     with torch.no_grad():
         for idx, (data, target) in enumerate(dataloader_val):
             img = data['img']
@@ -65,23 +69,42 @@ def evaluate(model, criterion, dataloader_val, device, epoch, log, writer, num_c
                 output = model(img, img_uald)
             else:
                 output = model(img)
-            prediction = torch.max(output, 1)[1]
+            probs = torch.softmax(output, dim=1)
+            prediction = torch.max(probs, 1)[1]
             correct = utils.accuracy(output, target)
             loss = criterion(output, target)
             total_correct = total_correct + float(correct[0]) * target.size(0)
             total_loss = total_loss + loss.item()
-            # 更新混淆矩阵
             conf_matrix = utils.confusion_matrix(prediction, labels=target, conf_matrix=conf_matrix)
+            y_true.extend(target.cpu().tolist())
+            y_pred.extend(prediction.cpu().tolist())
+            if num_classes == 2:
+                y_prob.extend(probs[:, 1].cpu().tolist())
 
+    avg_val_ms = (time.perf_counter() - t_val0) * 1000.0 / max(len(dataloader_val.dataset), 1)
     total_loss /= len(dataloader_val.dataset)
     total_correct /= len(dataloader_val.dataset)
-    log.info('Test loss: {:0.4f}, Accuracy:{:0.2f}'.format(total_loss, total_correct))
+    macro_f1 = float(f1_score(y_true, y_pred, average='macro')) * 100.0
+    roc_auc = float(roc_auc_score(y_true, y_prob)) if (num_classes == 2 and len(set(y_true)) > 1) else 0.0
+    log.info(
+        'Test loss: {:0.4f}, Accuracy:{:0.2f}, Macro-F1:{:0.2f}, AUC:{:0.4f}, AvgValMs:{:0.2f}'.format(
+            total_loss, total_correct, macro_f1, roc_auc, avg_val_ms
+        )
+    )
     writer.add_scalar('val/loss', total_loss, epoch)
     writer.add_scalar('val/accuracy', total_correct, epoch)
-    for i in range((num_classes)):
+    writer.add_scalar('val/macro_f1', macro_f1, epoch)
+    writer.add_scalar('val/roc_auc', roc_auc, epoch)
+    per_class = {}
+    for i in range(num_classes):
         sensitivity, precision, specificity = utils.compute_metrics_2(i, conf_matrix)
         log.info('Label: {}, sensitivity: {:0.2f}, precision: {:0.2f}, specificity: {:0.2f}'.format(i, sensitivity, precision, specificity))
-    return total_correct, conf_matrix
+        per_class[f'label_{i}'] = {
+            'sensitivity': round(float(sensitivity), 4),
+            'precision': round(float(precision), 4),
+            'specificity': round(float(specificity), 4),
+        }
+    return total_correct, macro_f1, roc_auc, conf_matrix, per_class, avg_val_ms
    
 
 def main(args):
@@ -128,8 +151,8 @@ def main(args):
 
     # 固定随机种子
     utils.seed_everything(888)
-    dataset_train = my_dataset(args.bone_type, trainval_json['train'], data_aug, img_origin_path)
-    dataset_val = my_dataset(args.bone_type, trainval_json['val'], data_aug_test, img_origin_path)
+    dataset_train = my_dataset(args.bone_type, trainval_json['train'], data_aug, img_origin_path, label_path=args.label_path)
+    dataset_val = my_dataset(args.bone_type, trainval_json['val'], data_aug_test, img_origin_path, label_path=args.label_path)
 
     sampler = None
     resample = None
@@ -184,23 +207,42 @@ def main(args):
     # lr cos学习率
     lr_scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(optimizer, T_0=(epochs), T_mult=1)
     best_acc = 0.0
+    best_summary = {}
     for epoch in range(epochs):
         train_one_epoch(
             model, criterion, optimizer, dataloader_train, device, epoch, 10, log, writer, num_classes, resample=resample
         )
         lr_scheduler.step()
-        acc, conf_matrix = evaluate(model, criterion, dataloader_val, device, epoch, log, writer, num_classes)
+        acc, macro_f1, roc_auc, conf_matrix, per_class, avg_val_ms = evaluate(
+            model, criterion, dataloader_val, device, epoch, log, writer, num_classes
+        )
         if best_acc < acc:
             utils.plot_confusion_matrix(conf_matrix, attack_types, path + "/conf_matrix.png", log)
             best_acc = acc
+            best_ckpt = os.path.join(path, "model_epoch_best.pth")
             save_classifier_checkpoint(
-                os.path.join(path, "model_epoch_best.pth"),
+                best_ckpt,
                 model,
                 args.model_type,
                 num_classes,
                 epoch=epoch,
                 best_acc=best_acc,
             )
+            best_summary = {
+                "bone_type": args.bone_type,
+                "model_type": args.model_type,
+                "epochs": epochs,
+                "batch_size": args.batch_size,
+                "train_samples": len(dataset_train),
+                "val_samples": len(dataset_val),
+                "best_epoch": epoch,
+                "best_acc": round(float(best_acc), 2),
+                "best_macro_f1": round(float(macro_f1), 2),
+                "best_auc": round(float(roc_auc), 4),
+                "per_class": per_class,
+                "avg_val_latency_ms": round(float(avg_val_ms), 2),
+                "checkpoint_path": os.path.abspath(best_ckpt),
+            }
         if epoch == epochs // 2:
             save_classifier_checkpoint(
                 os.path.join(path, "model_epoch_mid.pth"),
@@ -220,6 +262,11 @@ def main(args):
                 best_acc=best_acc,
             )
         log.info("-------------------------------------")
+
+    summary_path = os.path.join(path, "metrics_summary.json")
+    with open(summary_path, "w", encoding="utf-8") as f:
+        json.dump(best_summary, f, indent=2, ensure_ascii=False)
+    log.info("Saved metrics summary -> %s", summary_path)
         
 
 if __name__ == '__main__':
@@ -234,6 +281,8 @@ if __name__ == '__main__':
     parser.add_argument('--bone-type', default='radius', help='the type of bone')
     # 原始全手图像路径（FeatureFusion 使用）
     parser.add_argument('--origin-img-path', default='../../data/original_data/All_DRU_pic', help='original full-hand image dir')
+    # 标签 CSV 路径
+    parser.add_argument('--label-path', default='../../data/original_data/all_data_2_20.csv', help='label csv path')
     # 模型类型
     parser.add_argument('--model-type', default='feature_fusion', help='model type: feature_fusion, swin_b, vit_b_32, resnet*, densenet*')
     # 文件保存地址

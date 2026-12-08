@@ -112,6 +112,7 @@ def plot_confusion_matrix(cm, classes, path, log, normalize=False, title='Confus
     plt.ylabel('True label')
     plt.xlabel('Predicted label')
     plt.savefig(path)
+    plt.close()
 
 
 # 计算Recall、Precision、F1-score
@@ -127,9 +128,9 @@ def compute_metrics_2(label, conf_matrix):
     fn = np.sum(conf_matrix[:, label].numpy()) - tp
     fp = np.sum(conf_matrix[label, :].numpy()) - tp
     tn = np.sum(conf_matrix[:, :].numpy()) - tp - fn - fp
-    Sen = tp / (fn + tp)
-    Pre = tp / (fp + tp)
-    Spe = tn / (tn + fp)
+    Sen = tp / max(fn + tp, 1e-12)
+    Pre = tp / max(fp + tp, 1e-12)
+    Spe = tn / max(tn + fp, 1e-12)
     return Sen, Pre, Spe
 
 

@@ -23,11 +23,16 @@ def load_reference_csv(csv_path: Path) -> Dict[str, Tuple[int, int]]:
 
 
 def run_benchmark(
-    backend: str, device: str, img_dir: Path, ref_csv: Path, batch_size: int = 1
+    backend: str,
+    device: str,
+    img_dir: Path,
+    ref_csv: Path,
+    batch_size: int = 1,
+    precision: str = "fp32",
 ) -> None:
     cfg = PipelineConfig(device=device, max_batch_size=max(1, batch_size))
     t_load0 = time.perf_counter()
-    pipeline = DRUPipeline(config=cfg, backend=backend)  # type: ignore[arg-type]
+    pipeline = DRUPipeline(config=cfg, backend=backend, precision=precision)  # type: ignore[arg-type]
     load_s = time.perf_counter() - t_load0
 
     image_paths = sorted(
@@ -76,7 +81,7 @@ def run_benchmark(
             if (res.radius_label, res.ulna_label) == ref[stem]:
                 matched += 1
 
-    print(f"=== Benchmark ({backend} on {pipeline.device}, batch_size={batch_size}) ===")
+    print(f"=== Benchmark ({backend} {precision} on {pipeline.device}, batch_size={batch_size}) ===")
     if pipeline.active_providers:
         print(f"ORT Providers   : {pipeline.active_providers}")
     print(f"Model load time : {load_s:.3f} s")
@@ -98,6 +103,7 @@ def run_benchmark(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Benchmark in-memory DRUPipeline.")
     parser.add_argument("--backend", choices=["pytorch", "onnx"], default="pytorch")
+    parser.add_argument("--precision", choices=["fp32", "fp16"], default="fp32")
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument(
@@ -111,7 +117,9 @@ def main() -> None:
         default=CODE_DIR / "data" / "test_img" / "densenet" / "predict.csv",
     )
     args = parser.parse_args()
-    run_benchmark(args.backend, args.device, args.img_dir, args.ref_csv, args.batch_size)
+    run_benchmark(
+        args.backend, args.device, args.img_dir, args.ref_csv, args.batch_size, args.precision
+    )
 
 
 if __name__ == "__main__":

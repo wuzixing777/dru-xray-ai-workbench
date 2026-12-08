@@ -1,0 +1,138 @@
+{
+  "model_sizes_mb": {
+    "nested_unet": {
+      "fp32_mb": 34.95,
+      "fp16_mb": 17.48
+    },
+    "radius_swin_b": {
+      "fp32_mb": 343.02,
+      "fp16_mb": 173.15
+    },
+    "ulna_swin_b": {
+      "fp32_mb": 343.02,
+      "fp16_mb": 173.15
+    }
+  },
+  "seg_fp32_vs_fp16_consistency": {
+    "num_images": 80,
+    "ulna_consistency_dice": 0.999912,
+    "radius_consistency_dice": 0.999932,
+    "mean_fg_consistency_dice": 0.999922,
+    "mean_fg_consistency_iou": 0.999845,
+    "max_prob_abs_diff": 0.108168
+  },
+  "benchmarks": [
+    {
+      "backend": "pytorch",
+      "precision": "fp32",
+      "batch_size": 1,
+      "wall_s": 7.44,
+      "fps": 3.9,
+      "mean_ms": 255.64,
+      "p50_ms": 254.52,
+      "p95_ms": 271.31,
+      "seg_mean_ms": 23.48,
+      "cls_mean_ms": 120.39,
+      "torch_peak_vram_mb": 1369.2,
+      "top1_agree_vs_pt_fp32": "29/29 (100.00%)"
+    },
+    {
+      "backend": "pytorch",
+      "precision": "fp32",
+      "batch_size": 4,
+      "wall_s": 6.31,
+      "fps": 4.6,
+      "mean_ms": 217.1,
+      "p50_ms": 214.23,
+      "p95_ms": 220.95,
+      "seg_mean_ms": 18.32,
+      "cls_mean_ms": 89.62,
+      "torch_peak_vram_mb": 2764.1,
+      "top1_agree_vs_pt_fp32": "29/29 (100.00%)"
+    },
+    {
+      "backend": "pytorch",
+      "precision": "fp16",
+      "batch_size": 1,
+      "wall_s": 8.171,
+      "fps": 3.55,
+      "mean_ms": 281.01,
+      "p50_ms": 278.99,
+      "p95_ms": 299.03,
+      "seg_mean_ms": 16.9,
+      "cls_mean_ms": 153.65,
+      "torch_peak_vram_mb": 1368.5,
+      "top1_agree_vs_pt_fp32": "29/29 (100.00%)"
+    },
+    {
+      "backend": "pytorch",
+      "precision": "fp16",
+      "batch_size": 4,
+      "wall_s": 5.32,
+      "fps": 5.45,
+      "mean_ms": 182.83,
+      "p50_ms": 179.87,
+      "p95_ms": 194.88,
+      "seg_mean_ms": 12.53,
+      "cls_mean_ms": 59.14,
+      "torch_peak_vram_mb": 2764.1,
+      "top1_agree_vs_pt_fp32": "29/29 (100.00%)"
+    },
+    {
+      "backend": "onnx",
+      "precision": "fp32",
+      "batch_size": 1,
+      "wall_s": 7.624,
+      "fps": 3.8,
+      "mean_ms": 262.21,
+      "p50_ms": 259.3,
+      "p95_ms": 279.9,
+      "seg_mean_ms": 18.45,
+      "cls_mean_ms": 132.45,
+      "torch_peak_vram_mb": 8.6,
+      "top1_agree_vs_pt_fp32": "29/29 (100.00%)"
+    },
+    {
+      "backend": "onnx",
+      "precision": "fp32",
+      "batch_size": 4,
+      "wall_s": 5.291,
+      "fps": 5.48,
+      "mean_ms": 181.96,
+      "p50_ms": 178.03,
+      "p95_ms": 181.04,
+      "seg_mean_ms": 18.17,
+      "cls_mean_ms": 56.42,
+      "torch_peak_vram_mb": 8.6,
+      "top1_agree_vs_pt_fp32": "29/29 (100.00%)"
+    },
+    {
+      "backend": "onnx",
+      "precision": "fp16",
+      "batch_size": 1,
+      "wall_s": 6.981,
+      "fps": 4.15,
+      "mean_ms": 239.92,
+      "p50_ms": 239.97,
+      "p95_ms": 249.05,
+      "seg_mean_ms": 12.65,
+      "cls_mean_ms": 118.58,
+      "torch_peak_vram_mb": 8.6,
+      "top1_agree_vs_pt_fp32": "29/29 (100.00%)"
+    },
+    {
+      "backend": "onnx",
+      "precision": "fp16",
+      "batch_size": 4,
+      "wall_s": 4.84,
+      "fps": 5.99,
+      "mean_ms": 166.41,
+      "p50_ms": 158.41,
+      "p95_ms": 166.28,
+      "seg_mean_ms": 13.87,
+      "cls_mean_ms": 44.34,
+      "torch_peak_vram_mb": 8.6,
+      "top1_agree_vs_pt_fp32": "29/29 (100.00%)"
+    }
+  ]
+}
