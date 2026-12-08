@@ -1,7 +1,6 @@
 import sys
 import time
 from dataclasses import dataclass, asdict
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Dict, List, Literal, Optional, Tuple
 
@@ -26,6 +25,8 @@ class DRUPrediction:
     radius_probs: List[float]
     ulna_label: int
     ulna_probs: List[float]
+    needs_review: bool
+    warnings: List[str]
     timings_ms: Dict[str, float]
 
     def to_dict(self) -> Dict:
@@ -76,6 +77,18 @@ def _extract_largest_component(mask: np.ndarray) -> np.ndarray:
     return labels == largest_label
 
 
+def _crop_roi_from_box(
+    img_rgb: np.ndarray, box: np.ndarray, score: float
+) -> Tuple[np.ndarray, List[int], float]:
+    """Clamp bounding box to image bounds and slice RGB ROI."""
+    h, w = img_rgb.shape[:2]
+    xmin = max(0, min(w - 1, round(float(box[0]))))
+    ymin = max(0, min(h - 1, round(float(box[1]))))
+    xmax = max(xmin + 1, min(w, round(float(box[2]))))
+    ymax = max(ymin + 1, min(h, round(float(box[3]))))
+    return img_rgb[ymin:ymax, xmin:xmax].copy(), [xmin, ymin, xmax, ymax], score
+
+
 class DRUPipeline:
     """In-memory three-stage DRU inference pipeline (Detection -> Segmentation -> Classification)."""
 
@@ -89,6 +102,7 @@ class DRUPipeline:
         self.device = torch.device(
             self.cfg.device if torch.cuda.is_available() else "cpu"
         )
+        self.active_providers: List[str] = []
         _ensure_module_paths()
 
         if backend == "pytorch":
@@ -99,7 +113,6 @@ class DRUPipeline:
             raise ValueError(f"Unsupported backend: {backend}")
 
     def _load_pytorch_models(self) -> None:
-        # Stage 1: Faster R-CNN
         det_model = torchvision.models.detection.fasterrcnn_resnet50_fpn(
             pretrained=False,
             progress=False,
@@ -112,7 +125,6 @@ class DRUPipeline:
         det_model.to(self.device).eval()
         self.det_model = det_model
 
-        # Stage 2: NestedUNet
         from unet.model import NestedUNet
 
         seg_cfg = SimpleNamespace(
@@ -125,7 +137,6 @@ class DRUPipeline:
         seg_model.to(self.device).eval()
         self.seg_model = seg_model
 
-        # Stage 3: Radius & Ulna classifiers (supports portable state_dict .pth & legacy .pkl)
         from models.factory import load_classifier_checkpoint
 
         self.radius_model = load_classifier_checkpoint(
@@ -141,11 +152,11 @@ class DRUPipeline:
     def _load_onnx_sessions(self) -> None:
         import onnxruntime as ort
 
-        providers = (
-            ["CUDAExecutionProvider", "CPUExecutionProvider"]
-            if torch.cuda.is_available()
-            else ["CPUExecutionProvider"]
-        )
+        avail = ort.get_available_providers()
+        if torch.cuda.is_available() and "CUDAExecutionProvider" in avail:
+            providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        else:
+            providers = ["CPUExecutionProvider"]
         onnx_dir = self.cfg.onnx_dir
 
         def _make_session(name: str) -> ort.InferenceSession:
@@ -159,13 +170,13 @@ class DRUPipeline:
         self.seg_sess = _make_session("nested_unet")
         self.radius_sess = _make_session("radius_swin_b")
         self.ulna_sess = _make_session("ulna_swin_b")
+        self.active_providers = self.seg_sess.get_providers()
 
         det_onnx = onnx_dir / "faster_rcnn.onnx"
         if det_onnx.exists():
             self.det_sess = ort.InferenceSession(str(det_onnx), providers=providers)
             self.det_model = None
         else:
-            # Fallback to PyTorch Faster R-CNN if ONNX export was skipped
             self.det_sess = None
             det_model = torchvision.models.detection.fasterrcnn_resnet50_fpn(
                 pretrained=False,
@@ -179,148 +190,242 @@ class DRUPipeline:
             det_model.to(self.device).eval()
             self.det_model = det_model
 
-    def _detect_roi(self, img_rgb: np.ndarray) -> Tuple[np.ndarray, List[int], float]:
-        """Stage 1: Detect DRU bounding box and crop RGB ROI in memory."""
-        h, w = img_rgb.shape[:2]
-        img_tensor = TF.to_tensor(img_rgb)
+    def _evaluate_warnings(
+        self,
+        det_score: float,
+        radius_label: int,
+        radius_probs: List[float],
+        ulna_label: int,
+        ulna_probs: List[float],
+    ) -> Tuple[bool, List[str]]:
+        """Evaluate clinical confidence thresholds and empty-mask conditions."""
+        warnings: List[str] = []
+        if det_score < self.cfg.det_score_warn_threshold:
+            warnings.append(
+                f"Low detection confidence ({det_score:.4f} < {self.cfg.det_score_warn_threshold})"
+            )
+        if radius_label == -1:
+            warnings.append("Radius segmentation mask is empty")
+        elif max(radius_probs) < self.cfg.cls_conf_warn_threshold:
+            warnings.append(
+                f"Low radius classification confidence ({max(radius_probs):.4f} < {self.cfg.cls_conf_warn_threshold})"
+            )
+        if ulna_label == -1:
+            warnings.append("Ulna segmentation mask is empty")
+        elif max(ulna_probs) < self.cfg.cls_conf_warn_threshold:
+            warnings.append(
+                f"Low ulna classification confidence ({max(ulna_probs):.4f} < {self.cfg.cls_conf_warn_threshold})"
+            )
+        return len(warnings) > 0, warnings
+
+    def _detect_roi_batch(
+        self, img_rgbs: List[np.ndarray]
+    ) -> List[Tuple[np.ndarray, List[int], float]]:
+        """Stage 1: Detect DRU bounding boxes and crop RGB ROIs in memory."""
+        results: List[Tuple[np.ndarray, List[int], float]] = []
 
         if self.backend == "onnx" and self.det_sess is not None:
             input_name = self.det_sess.get_inputs()[0].name
-            boxes, labels, scores = self.det_sess.run(
-                None, {input_name: img_tensor.numpy()}
-            )
-            if len(scores) == 0:
-                return img_rgb, [0, 0, w, h], 0.0
-            best_idx = int(np.argmax(scores))
-            box = boxes[best_idx]
-            best_score = float(scores[best_idx])
+            for img_rgb in img_rgbs:
+                h, w = img_rgb.shape[:2]
+                img_tensor = TF.to_tensor(img_rgb)
+                boxes, _, scores = self.det_sess.run(
+                    None, {input_name: img_tensor.numpy()}
+                )
+                if len(scores) == 0:
+                    results.append((img_rgb, [0, 0, w, h], 0.0))
+                    continue
+                best_idx = int(np.argmax(scores))
+                results.append(
+                    _crop_roi_from_box(img_rgb, boxes[best_idx], float(scores[best_idx]))
+                )
         else:
+            tensors = [TF.to_tensor(img_rgb).to(self.device) for img_rgb in img_rgbs]
             with torch.no_grad():
-                pred = self.det_model([img_tensor.to(self.device)])[0]
-            if len(pred["scores"]) == 0:
-                return img_rgb, [0, 0, w, h], 0.0
-            best_score_t, best_idx_t = pred["scores"].max(0)
-            box = pred["boxes"][int(best_idx_t)].detach().cpu().numpy()
-            best_score = float(best_score_t.item())
+                preds = self.det_model(tensors)
+            for img_rgb, pred in zip(img_rgbs, preds):
+                h, w = img_rgb.shape[:2]
+                if len(pred["scores"]) == 0:
+                    results.append((img_rgb, [0, 0, w, h], 0.0))
+                    continue
+                best_score_t, best_idx_t = pred["scores"].max(0)
+                box = pred["boxes"][int(best_idx_t)].detach().cpu().numpy()
+                results.append(
+                    _crop_roi_from_box(img_rgb, box, float(best_score_t.item()))
+                )
 
-        xmin = max(0, min(w - 1, round(float(box[0]))))
-        ymin = max(0, min(h - 1, round(float(box[1]))))
-        xmax = max(xmin + 1, min(w, round(float(box[2]))))
-        ymax = max(ymin + 1, min(h, round(float(box[3]))))
+        return results
 
-        roi = img_rgb[ymin:ymax, xmin:xmax].copy()
-        return roi, [xmin, ymin, xmax, ymax], best_score
-
-    def _segment_bones(self, roi_rgb: np.ndarray) -> Dict[str, np.ndarray]:
-        """Stage 2: Segment ulna (class 1) and radius (class 2) and mask out background."""
-        roi_h, roi_w = roi_rgb.shape[:2]
-        resized = cv2.resize(
-            roi_rgb,
-            (self.cfg.seg_input_size, self.cfg.seg_input_size),
-            interpolation=cv2.INTER_LINEAR,
+    def _segment_bones_batch(
+        self, rois_rgb: List[np.ndarray]
+    ) -> List[Dict[str, np.ndarray]]:
+        """Stage 2: Batched segmentation for ulna (class 1) and radius (class 2)."""
+        batch_inp = np.stack(
+            [
+                (
+                    cv2.resize(
+                        roi,
+                        (self.cfg.seg_input_size, self.cfg.seg_input_size),
+                        interpolation=cv2.INTER_LINEAR,
+                    ).astype(np.float32)
+                    / 255.0
+                ).transpose((2, 0, 1))
+                for roi in rois_rgb
+            ],
+            axis=0,
         )
-        inp = (resized.astype(np.float32) / 255.0).transpose((2, 0, 1))[None, ...]
 
         if self.backend == "onnx":
             input_name = self.seg_sess.get_inputs()[0].name
-            logits = self.seg_sess.run(None, {input_name: inp})[0]
-            probs = _softmax_np(logits)[0]
+            logits = self.seg_sess.run(None, {input_name: batch_inp})[0]
+            probs_batch = _softmax_np(logits)
         else:
             with torch.no_grad():
-                inp_t = torch.from_numpy(inp).to(self.device)
+                inp_t = torch.from_numpy(batch_inp).to(self.device)
                 out = self.seg_model(inp_t)
                 if isinstance(out, (list, tuple)):
                     out = out[-1]
-                probs = F.softmax(out, dim=1).squeeze(0).cpu().numpy()
+                probs_batch = F.softmax(out, dim=1).cpu().numpy()
 
         # Matches nested_unet/make_img_lbl.py: ["Background", "Ulna", "Radius"]
         bone_class_map = {1: "ulna", 2: "radius"}
-        masked_crops: Dict[str, np.ndarray] = {}
-        for cls_idx, bone_name in bone_class_map.items():
-            prob_up = cv2.resize(
-                probs[cls_idx], (roi_w, roi_h), interpolation=cv2.INTER_LINEAR
-            )
-            mask = _extract_largest_component(prob_up > self.cfg.seg_threshold)
-            masked_crops[bone_name] = roi_rgb * mask[..., None].astype(np.uint8)
+        results: List[Dict[str, np.ndarray]] = []
+        for roi_rgb, probs in zip(rois_rgb, probs_batch):
+            roi_h, roi_w = roi_rgb.shape[:2]
+            masked_crops: Dict[str, np.ndarray] = {}
+            for cls_idx, bone_name in bone_class_map.items():
+                prob_up = cv2.resize(
+                    probs[cls_idx], (roi_w, roi_h), interpolation=cv2.INTER_LINEAR
+                )
+                mask = _extract_largest_component(prob_up > self.cfg.seg_threshold)
+                masked_crops[bone_name] = roi_rgb * mask[..., None].astype(np.uint8)
+            results.append(masked_crops)
 
-        return masked_crops
+        return results
 
-    def _classify_bone(
+    def _classify_bone_batch(
         self,
-        bone_rgb: np.ndarray,
+        bone_rgbs: List[np.ndarray],
         bone_type: Literal["radius", "ulna"],
-        uald_arr: Optional[np.ndarray] = None,
-    ) -> Tuple[int, List[float]]:
-        """Stage 3: Classify maturity grade for radius or ulna."""
-        if not np.any(bone_rgb):
-            return -1, [0.0, 0.0]
+        uald_arrs: List[np.ndarray],
+    ) -> List[Tuple[int, List[float]]]:
+        """Stage 3: Batched classification for radius or ulna."""
+        outputs: List[Tuple[int, List[float]]] = [(-1, [0.0, 0.0])] * len(bone_rgbs)
+        valid_indices = [i for i, b in enumerate(bone_rgbs) if np.any(b)]
+        if not valid_indices:
+            return outputs
 
-        resized = cv2.resize(
-            bone_rgb,
-            (self.cfg.cls_input_size, self.cfg.cls_input_size),
-            interpolation=cv2.INTER_LINEAR,
+        inp_batch = torch.stack(
+            [
+                TF.normalize(
+                    TF.to_tensor(
+                        cv2.resize(
+                            bone_rgbs[i],
+                            (self.cfg.cls_input_size, self.cfg.cls_input_size),
+                            interpolation=cv2.INTER_LINEAR,
+                        )
+                    ),
+                    mean=[0.5, 0.5, 0.5],
+                    std=[0.5, 0.5, 0.5],
+                )
+                for i in valid_indices
+            ],
+            dim=0,
         )
-        inp_t = TF.normalize(
-            TF.to_tensor(resized), mean=[0.5, 0.5, 0.5], std=[0.5, 0.5, 0.5]
-        ).unsqueeze(0)
+        uald_batch = np.concatenate([uald_arrs[i] for i in valid_indices], axis=0)
 
         if self.backend == "onnx":
             sess = self.radius_sess if bone_type == "radius" else self.ulna_sess
             inputs = sess.get_inputs()
-            feed = {inputs[0].name: inp_t.numpy()}
-            if len(inputs) > 1 and uald_arr is not None:
-                feed[inputs[1].name] = uald_arr
+            feed = {inputs[0].name: inp_batch.numpy()}
+            if len(inputs) > 1:
+                feed[inputs[1].name] = uald_batch
             logits = sess.run(None, feed)[0]
-            probs = _softmax_np(logits)[0]
+            probs_batch = _softmax_np(logits)
         else:
             model = self.radius_model if bone_type == "radius" else self.ulna_model
             with torch.no_grad():
-                if hasattr(model, "uald") and uald_arr is not None:
-                    uald_t = torch.from_numpy(uald_arr).to(self.device)
-                    logits = model(inp_t.to(self.device), uald_t)
+                if hasattr(model, "uald"):
+                    uald_t = torch.from_numpy(uald_batch).to(self.device)
+                    logits = model(inp_batch.to(self.device), uald_t)
                 else:
-                    logits = model(inp_t.to(self.device))
-                probs = F.softmax(logits, dim=1).squeeze(0).cpu().numpy()
+                    logits = model(inp_batch.to(self.device))
+                probs_batch = F.softmax(logits, dim=1).cpu().numpy()
 
-        label = int(np.argmax(probs))
-        return label, [round(float(p), 4) for p in probs]
+        for idx, probs in zip(valid_indices, probs_batch):
+            label = int(np.argmax(probs))
+            outputs[idx] = (label, [round(float(p), 4) for p in probs])
 
-    def predict(self, image: Image.Image) -> DRUPrediction:
-        """Run full in-memory inference on a PIL Image."""
-        t0 = time.perf_counter()
-        rgb_img = image.convert("RGB")
-        img_rgb = np.array(rgb_img)
-        uald_arr = _prepare_uald_array(rgb_img)
+        return outputs
 
-        t_det0 = time.perf_counter()
-        roi_rgb, bbox, det_score = self._detect_roi(img_rgb)
-        t_det = (time.perf_counter() - t_det0) * 1000.0
+    def predict_batch(
+        self,
+        images: List[Image.Image],
+        max_batch_size: Optional[int] = None,
+    ) -> List[DRUPrediction]:
+        """Run chunked, batched in-memory inference on a list of PIL Images."""
+        if not images:
+            return []
+        chunk_size = max(1, max_batch_size or self.cfg.max_batch_size)
+        all_predictions: List[DRUPrediction] = []
 
-        t_seg0 = time.perf_counter()
-        bone_crops = self._segment_bones(roi_rgb)
-        t_seg = (time.perf_counter() - t_seg0) * 1000.0
+        for start in range(0, len(images), chunk_size):
+            chunk = images[start : start + chunk_size]
+            n = len(chunk)
+            t0 = time.perf_counter()
 
-        t_cls0 = time.perf_counter()
-        radius_label, radius_probs = self._classify_bone(
-            bone_crops["radius"], "radius", uald_arr
-        )
-        ulna_label, ulna_probs = self._classify_bone(
-            bone_crops["ulna"], "ulna", uald_arr
-        )
-        t_cls = (time.perf_counter() - t_cls0) * 1000.0
+            rgb_imgs = [im.convert("RGB") for im in chunk]
+            img_rgbs = [np.array(im) for im in rgb_imgs]
+            uald_arrs = [_prepare_uald_array(im) for im in rgb_imgs]
 
-        total_ms = (time.perf_counter() - t0) * 1000.0
-        return DRUPrediction(
-            bbox=bbox,
-            detection_score=round(det_score, 4),
-            radius_label=radius_label,
-            radius_probs=radius_probs,
-            ulna_label=ulna_label,
-            ulna_probs=ulna_probs,
-            timings_ms={
+            t_det0 = time.perf_counter()
+            det_results = self._detect_roi_batch(img_rgbs)
+            t_det = (time.perf_counter() - t_det0) * 1000.0 / n
+
+            rois_rgb = [r[0] for r in det_results]
+            t_seg0 = time.perf_counter()
+            bone_crops_list = self._segment_bones_batch(rois_rgb)
+            t_seg = (time.perf_counter() - t_seg0) * 1000.0 / n
+
+            t_cls0 = time.perf_counter()
+            radius_results = self._classify_bone_batch(
+                [bc["radius"] for bc in bone_crops_list], "radius", uald_arrs
+            )
+            ulna_results = self._classify_bone_batch(
+                [bc["ulna"] for bc in bone_crops_list], "ulna", uald_arrs
+            )
+            t_cls = (time.perf_counter() - t_cls0) * 1000.0 / n
+
+            total_ms = (time.perf_counter() - t0) * 1000.0 / n
+            timings = {
                 "detection": round(t_det, 2),
                 "segmentation": round(t_seg, 2),
                 "classification": round(t_cls, 2),
                 "total": round(total_ms, 2),
-            },
-        )
+            }
+
+            for (_, bbox, det_score), (r_lbl, r_probs), (u_lbl, u_probs) in zip(
+                det_results, radius_results, ulna_results
+            ):
+                needs_review, warnings = self._evaluate_warnings(
+                    det_score, r_lbl, r_probs, u_lbl, u_probs
+                )
+                all_predictions.append(
+                    DRUPrediction(
+                        bbox=bbox,
+                        detection_score=round(det_score, 4),
+                        radius_label=r_lbl,
+                        radius_probs=r_probs,
+                        ulna_label=u_lbl,
+                        ulna_probs=u_probs,
+                        needs_review=needs_review,
+                        warnings=warnings,
+                        timings_ms=dict(timings),
+                    )
+                )
+
+        return all_predictions
+
+    def predict(self, image: Image.Image) -> DRUPrediction:
+        """Run full in-memory inference on a single PIL Image."""
+        return self.predict_batch([image], max_batch_size=1)[0]

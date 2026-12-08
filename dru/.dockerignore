@@ -1,0 +1,9 @@
+.git/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+code/tests/
+code/data/test_img/faster_rcnn_data/
+code/data/test_img/unet_data/
+code/data/test_img/densenet/
+*.tfevents*
