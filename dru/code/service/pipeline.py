@@ -4,7 +4,7 @@ import sys
 import time
 from dataclasses import dataclass, asdict
 from types import SimpleNamespace
-from typing import Dict, List, Literal, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple, Union
 
 import cv2
 import numpy as np
@@ -415,16 +415,26 @@ class DRUPipeline:
         self,
         images: List[Image.Image],
         max_batch_size: Optional[int] = None,
-        return_visuals: bool = False,
+        return_visuals: Union[bool, List[bool]] = False,
     ) -> List[DRUPrediction]:
         """Run chunked, batched in-memory inference on a list of PIL Images."""
         if not images:
             return []
+        if isinstance(return_visuals, bool):
+            visual_flags = [return_visuals] * len(images)
+        else:
+            if len(return_visuals) != len(images):
+                raise ValueError(
+                    f"Length of return_visuals ({len(return_visuals)}) must match images ({len(images)})"
+                )
+            visual_flags = [bool(v) for v in return_visuals]
+
         chunk_size = max(1, max_batch_size or self.cfg.max_batch_size)
         all_predictions: List[DRUPrediction] = []
 
         for start in range(0, len(images), chunk_size):
             chunk = images[start : start + chunk_size]
+            chunk_vis = visual_flags[start : start + chunk_size]
             n = len(chunk)
             t0 = time.perf_counter()
 
@@ -458,18 +468,18 @@ class DRUPipeline:
                 "total": round(total_ms, 2),
             }
 
-            for (roi_rgb, bbox, det_score), raw_masks, (r_lbl, r_probs), (u_lbl, u_probs) in zip(
-                det_results, raw_masks_list, radius_results, ulna_results
+            for (roi_rgb, bbox, det_score), raw_masks, (r_lbl, r_probs), (u_lbl, u_probs), need_vis in zip(
+                det_results, raw_masks_list, radius_results, ulna_results, chunk_vis
             ):
                 needs_review, warnings = self._evaluate_warnings(
                     det_score, r_lbl, r_probs, u_lbl, u_probs
                 )
-                roi_b64 = encode_rgb_to_png_b64(roi_rgb) if return_visuals else None
+                roi_b64 = encode_rgb_to_png_b64(roi_rgb) if need_vis else None
                 overlay_b64 = (
                     encode_rgb_to_png_b64(
                         render_mask_overlay(roi_rgb, raw_masks["ulna"], raw_masks["radius"])
                     )
-                    if return_visuals
+                    if need_vis
                     else None
                 )
                 all_predictions.append(

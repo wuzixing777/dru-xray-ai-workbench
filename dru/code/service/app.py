@@ -10,11 +10,19 @@ from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
 
+from .batcher import DynamicMicroBatcher, QueueFullError
 from .config import PipelineConfig
-from .pipeline import DRUPipeline
+from .media_store import (
+    LocalStaticMediaStore,
+    MediaStore,
+    b64_to_png_bytes,
+    create_media_store,
+)
+from .pipeline import DRUPipeline, DRUPrediction
 from .review_store import (
     CaseNotFoundError,
     InvalidStateTransitionError,
@@ -34,8 +42,17 @@ _CHUNK_SIZE_BYTES = 1024 * 1024
 _cfg: Optional[PipelineConfig] = None
 _pipeline: Optional[DRUPipeline] = None
 _semaphore: Optional[asyncio.Semaphore] = None
+_batcher: Optional[DynamicMicroBatcher] = None
+_media_store: Optional[MediaStore] = None
 _reporter: Optional[DRUReportGenerator] = None
 _review_store: Optional[ReviewStore] = None
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 class PredictResponse(BaseModel):
@@ -55,6 +72,8 @@ class ReportPredictResponse(PredictResponse):
     case_id: str
     review_status: str
     report: StructuredClinicalReport
+    roi_image_url: Optional[str] = None
+    overlay_image_url: Optional[str] = None
     roi_crop_b64: Optional[str] = None
     mask_overlay_b64: Optional[str] = None
 
@@ -73,28 +92,46 @@ class DecisionRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _cfg, _pipeline, _semaphore, _reporter, _review_store
+    global _cfg, _pipeline, _semaphore, _batcher, _media_store, _reporter, _review_store
     backend = os.getenv("DRU_BACKEND", "pytorch").lower()
+    precision = os.getenv("DRU_PRECISION", "fp32").lower()
     device = os.getenv("DRU_DEVICE", "cuda:0")
     default_cfg = PipelineConfig()
     review_db = Path(os.getenv("DRU_REVIEW_DB_PATH", str(default_cfg.review_db_path)))
+    media_dir = Path(os.getenv("DRU_MEDIA_DIR", str(default_cfg.media_dir)))
 
     cfg = PipelineConfig(
         device=device,
+        precision=precision,
         max_concurrency=max(1, int(os.getenv("DRU_MAX_CONCURRENCY", "1"))),
         inference_timeout_s=float(os.getenv("DRU_INFERENCE_TIMEOUT_S", "30.0")),
         max_file_size_mb=max(1, int(os.getenv("DRU_MAX_FILE_SIZE_MB", "10"))),
         max_batch_files=max(1, int(os.getenv("DRU_MAX_BATCH_FILES", "16"))),
         max_batch_size=max(1, int(os.getenv("DRU_MAX_BATCH_SIZE", "8"))),
+        dynamic_batching=_env_bool("DRU_DYNAMIC_BATCHING", default_cfg.dynamic_batching),
+        batch_max_size=max(1, int(os.getenv("DRU_BATCH_MAX_SIZE", str(default_cfg.batch_max_size)))),
+        batch_max_wait_ms=max(1, int(os.getenv("DRU_BATCH_MAX_WAIT_MS", str(default_cfg.batch_max_wait_ms)))),
+        batch_max_queue_size=max(1, int(os.getenv("DRU_BATCH_MAX_QUEUE_SIZE", str(default_cfg.batch_max_queue_size)))),
         review_db_path=review_db,
         vlm_api_base=os.getenv("VLM_API_BASE", default_cfg.vlm_api_base),
         vlm_api_key=os.getenv("VLM_API_KEY", default_cfg.vlm_api_key),
         vlm_model=os.getenv("VLM_MODEL", default_cfg.vlm_model),
         vlm_timeout_s=float(os.getenv("VLM_TIMEOUT_S", str(default_cfg.vlm_timeout_s))),
+        media_backend=os.getenv("DRU_MEDIA_BACKEND", default_cfg.media_backend),
+        media_dir=media_dir,
+        media_url_prefix=os.getenv("DRU_MEDIA_URL_PREFIX", default_cfg.media_url_prefix),
+        s3_endpoint=os.getenv("S3_ENDPOINT", os.getenv("MINIO_ENDPOINT", default_cfg.s3_endpoint)),
+        s3_access_key=os.getenv("S3_ACCESS_KEY", os.getenv("MINIO_ACCESS_KEY", default_cfg.s3_access_key)),
+        s3_secret_key=os.getenv("S3_SECRET_KEY", os.getenv("MINIO_SECRET_KEY", default_cfg.s3_secret_key)),
+        s3_bucket=os.getenv("S3_BUCKET", os.getenv("MINIO_BUCKET", default_cfg.s3_bucket)),
+        s3_region=os.getenv("S3_REGION", default_cfg.s3_region),
+        s3_public_url=os.getenv("S3_PUBLIC_URL", default_cfg.s3_public_url),
+        s3_use_presigned_url=_env_bool("S3_USE_PRESIGNED_URL", default_cfg.s3_use_presigned_url),
     )
     _cfg = cfg
     _semaphore = asyncio.Semaphore(cfg.max_concurrency)
-    _pipeline = DRUPipeline(config=cfg, backend=backend)  # type: ignore[arg-type]
+    _pipeline = DRUPipeline(config=cfg, backend=backend, precision=precision)  # type: ignore[arg-type]
+    _media_store = create_media_store(cfg)
     _reporter = DRUReportGenerator(
         api_base=cfg.vlm_api_base,
         api_key=cfg.vlm_api_key,
@@ -103,16 +140,34 @@ async def lifespan(app: FastAPI):
     )
     _review_store = ReviewStore(cfg.review_db_path)
 
+    if cfg.dynamic_batching:
+        _batcher = DynamicMicroBatcher(
+            pipeline=_pipeline,
+            semaphore=_semaphore,
+            max_batch_size=cfg.batch_max_size,
+            max_wait_ms=cfg.batch_max_wait_ms,
+            max_queue_size=cfg.batch_max_queue_size,
+        )
+        await _batcher.start()
+    else:
+        _batcher = None
+
     logger.info(
-        "DRU service started (backend=%s, device=%s, max_concurrency=%d, vlm_configured=%s)",
+        "DRU service started (backend=%s, precision=%s, device=%s, dynamic_batching=%s, media=%s, vlm=%s)",
         _pipeline.backend,
+        _pipeline.precision,
         _pipeline.device,
-        cfg.max_concurrency,
+        cfg.dynamic_batching,
+        _media_store.backend_name,
         _reporter.is_vlm_configured,
     )
     yield
+    if _batcher is not None:
+        await _batcher.stop()
+        _batcher = None
     _pipeline = None
     _semaphore = None
+    _media_store = None
     _reporter = None
     _review_store = None
     _cfg = None
@@ -191,13 +246,55 @@ def health() -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "status": "ok",
         "backend": _pipeline.backend,  # type: ignore[union-attr]
+        "precision": _pipeline.precision,  # type: ignore[union-attr]
         "device": str(_pipeline.device),  # type: ignore[union-attr]
         "max_concurrency": _cfg.max_concurrency,  # type: ignore[union-attr]
+        "media_backend": _media_store.backend_name if _media_store else "none",
         "vlm_configured": _reporter.is_vlm_configured if _reporter else False,
+        "dynamic_batching": _batcher.stats() if _batcher else {"enabled": False},
     }
     if _pipeline.backend == "onnx":  # type: ignore[union-attr]
         payload["providers"] = _pipeline.active_providers  # type: ignore[union-attr]
     return payload
+
+
+@app.get("/media/{case_id}/{filename}")
+def get_local_media(case_id: str, filename: str) -> FileResponse:
+    if not isinstance(_media_store, LocalStaticMediaStore):
+        raise HTTPException(status_code=404, detail="Local static media endpoint is disabled")
+    try:
+        target = _media_store.resolve_local_path(case_id, filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Media file not found")
+    return FileResponse(path=target, media_type="image/png")
+
+
+async def _run_single_inference(
+    img: Image.Image, return_visuals: bool = False
+) -> DRUPrediction:
+    _require_ready()
+    try:
+        if _batcher is not None:
+            return await _batcher.submit(
+                img,
+                return_visuals=return_visuals,
+                timeout_s=_cfg.inference_timeout_s,  # type: ignore[union-attr]
+            )
+        async with _semaphore:  # type: ignore[union-attr]
+            return await asyncio.wait_for(
+                run_in_threadpool(_pipeline.predict, img, return_visuals),  # type: ignore[union-attr]
+                timeout=_cfg.inference_timeout_s,  # type: ignore[union-attr]
+            )
+    except QueueFullError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Inference queue is full; please retry later",
+            headers={"Retry-After": "1"},
+        ) from exc
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="Inference timed out") from exc
 
 
 @app.post("/predict", response_model=PredictResponse)
@@ -205,16 +302,7 @@ async def predict(file: UploadFile = File(...)) -> PredictResponse:
     _require_ready()
     max_bytes = _cfg.max_file_size_mb * 1024 * 1024  # type: ignore[union-attr]
     img = await _read_and_validate_image(file, max_bytes)
-
-    try:
-        async with _semaphore:  # type: ignore[union-attr]
-            result = await asyncio.wait_for(
-                run_in_threadpool(_pipeline.predict, img),  # type: ignore[union-attr]
-                timeout=_cfg.inference_timeout_s,  # type: ignore[union-attr]
-            )
-    except asyncio.TimeoutError as exc:
-        raise HTTPException(status_code=504, detail="Inference timed out") from exc
-
+    result = await _run_single_inference(img, return_visuals=False)
     return PredictResponse(filename=file.filename or "upload", **result.to_dict())
 
 
@@ -258,26 +346,41 @@ async def predict_with_report(
 ) -> ReportPredictResponse:
     _require_ready()
     store = _require_review_ready()
-    if _reporter is None:
-        raise HTTPException(status_code=503, detail="Reporter not initialized")
+    if _reporter is None or _media_store is None:
+        raise HTTPException(status_code=503, detail="Reporter or media store not initialized")
 
     filename = file.filename or "upload"
     max_bytes = _cfg.max_file_size_mb * 1024 * 1024  # type: ignore[union-attr]
     img = await _read_and_validate_image(file, max_bytes)
+    result = await _run_single_inference(img, return_visuals=True)
 
-    try:
-        async with _semaphore:  # type: ignore[union-attr]
-            result = await asyncio.wait_for(
-                run_in_threadpool(_pipeline.predict, img, True),  # type: ignore[union-attr]
-                timeout=_cfg.inference_timeout_s,  # type: ignore[union-attr]
-            )
-    except asyncio.TimeoutError as exc:
-        raise HTTPException(status_code=504, detail="Inference timed out") from exc
+    case_id = str(uuid.uuid4())
+    roi_url: Optional[str] = None
+    overlay_url: Optional[str] = None
+    if result.roi_crop_b64:
+        roi_url = await run_in_threadpool(
+            _media_store.save_png, case_id, "roi", b64_to_png_bytes(result.roi_crop_b64)
+        )
+    if result.mask_overlay_b64:
+        overlay_url = await run_in_threadpool(
+            _media_store.save_png,
+            case_id,
+            "overlay",
+            b64_to_png_bytes(result.mask_overlay_b64),
+        )
 
-    report = await run_in_threadpool(
-        _reporter.generate, result, result.roi_crop_b64, result.mask_overlay_b64
+    vlm_roi = result.roi_crop_b64 if _reporter.is_vlm_configured else None
+    vlm_overlay = result.mask_overlay_b64 if _reporter.is_vlm_configured else None
+    report = await run_in_threadpool(_reporter.generate, result, vlm_roi, vlm_overlay)
+    case = await run_in_threadpool(
+        store.create_case,
+        filename,
+        result,
+        report,
+        case_id=case_id,
+        roi_image_url=roi_url,
+        overlay_image_url=overlay_url,
     )
-    case = await run_in_threadpool(store.create_case, filename, result, report)
 
     payload = result.to_dict()
     if not include_images:
@@ -289,6 +392,8 @@ async def predict_with_report(
         case_id=case["case_id"],
         review_status=case["status"],
         report=report,
+        roi_image_url=roi_url,
+        overlay_image_url=overlay_url,
         **payload,
     )
 

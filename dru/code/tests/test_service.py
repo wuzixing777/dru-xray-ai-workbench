@@ -2,9 +2,12 @@ import base64
 import io
 import json
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import List
+from typing import List, Union
 
+import boto3
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -31,6 +34,7 @@ class _FakePipeline:
         self.active_providers = ["CPUExecutionProvider"] if backend == "onnx" else []
         self.low_confidence_mode = False
         self.batch_called = False
+        self.sleep_s = 0.0
 
     def predict(
         self, image: Image.Image, return_visuals: bool = False
@@ -41,12 +45,23 @@ class _FakePipeline:
         self,
         images: List[Image.Image],
         max_batch_size=None,
-        return_visuals: bool = False,
+        return_visuals: Union[bool, List[bool]] = False,
     ) -> List[DRUPrediction]:
+        if self.sleep_s > 0:
+            time.sleep(self.sleep_s)
         self.batch_called = len(images) > 1
-        fake_b64 = base64.b64encode(_make_png_bytes(16, 16)).decode("ascii") if return_visuals else None
+        flags = (
+            [return_visuals] * len(images)
+            if isinstance(return_visuals, bool)
+            else [bool(v) for v in return_visuals]
+        )
         results: List[DRUPrediction] = []
-        for _ in images:
+        for need_vis in flags:
+            fake_b64 = (
+                base64.b64encode(_make_png_bytes(16, 16)).decode("ascii")
+                if need_vis
+                else None
+            )
             if self.low_confidence_mode:
                 results.append(
                     DRUPrediction(
@@ -88,9 +103,21 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setenv("DRU_MAX_FILE_SIZE_MB", "1")
     monkeypatch.setenv("DRU_MAX_BATCH_FILES", "3")
     monkeypatch.setenv("DRU_REVIEW_DB_PATH", str(tmp_path / "review_test.db"))
-    monkeypatch.delenv("VLM_API_BASE", raising=False)
-    monkeypatch.delenv("VLM_API_KEY", raising=False)
-    monkeypatch.delenv("VLM_MODEL", raising=False)
+    monkeypatch.setenv("DRU_MEDIA_DIR", str(tmp_path / "media"))
+    for key in (
+        "VLM_API_BASE",
+        "VLM_API_KEY",
+        "VLM_MODEL",
+        "S3_ENDPOINT",
+        "MINIO_ENDPOINT",
+        "S3_ACCESS_KEY",
+        "MINIO_ACCESS_KEY",
+        "S3_SECRET_KEY",
+        "MINIO_SECRET_KEY",
+        "S3_PUBLIC_URL",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("DRU_MEDIA_BACKEND", "auto")
     with TestClient(app_module.app) as c:
         yield c
 
@@ -295,3 +322,157 @@ def test_vlm_client_success_and_graceful_fallback(monkeypatch, tmp_path) -> None
         r2 = c.post("/predict/report", files={"file": ("vlm_fail.png", png, "image/png")})
         assert r2.status_code == 200
         assert r2.json()["report"]["report_source"] == "rule_fallback"
+
+
+def test_dynamic_batcher_aggregates_concurrent_requests(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(app_module, "DRUPipeline", _FakePipeline)
+    monkeypatch.setenv("DRU_REVIEW_DB_PATH", str(tmp_path / "batch_agg.db"))
+    monkeypatch.setenv("DRU_MEDIA_DIR", str(tmp_path / "media_agg"))
+    monkeypatch.setenv("DRU_DYNAMIC_BATCHING", "true")
+    monkeypatch.setenv("DRU_BATCH_MAX_SIZE", "4")
+    monkeypatch.setenv("DRU_BATCH_MAX_WAIT_MS", "80")
+    monkeypatch.delenv("S3_ENDPOINT", raising=False)
+    monkeypatch.delenv("MINIO_ENDPOINT", raising=False)
+
+    png = _make_png_bytes()
+    with TestClient(app_module.app) as c:
+        app_module._pipeline.sleep_s = 0.03
+
+        def _call(idx: int):
+            return c.post("/predict", files={"file": (f"img_{idx}.png", png, "image/png")})
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            responses = list(pool.map(_call, range(4)))
+
+        assert all(r.status_code == 200 for r in responses)
+        health = c.get("/health").json()
+        stats = health["dynamic_batching"]
+        assert stats["enabled"] is True
+        assert stats["total_requests"] == 4
+        assert stats["total_batches"] < 4
+        assert stats["avg_batch_size"] > 1.0
+
+
+def test_dynamic_batcher_queue_full_503(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(app_module, "DRUPipeline", _FakePipeline)
+    monkeypatch.setenv("DRU_REVIEW_DB_PATH", str(tmp_path / "batch_503.db"))
+    monkeypatch.setenv("DRU_MEDIA_DIR", str(tmp_path / "media_503"))
+    monkeypatch.setenv("DRU_DYNAMIC_BATCHING", "true")
+    monkeypatch.setenv("DRU_BATCH_MAX_SIZE", "1")
+    monkeypatch.setenv("DRU_BATCH_MAX_WAIT_MS", "5")
+    monkeypatch.setenv("DRU_BATCH_MAX_QUEUE_SIZE", "1")
+    monkeypatch.delenv("S3_ENDPOINT", raising=False)
+    monkeypatch.delenv("MINIO_ENDPOINT", raising=False)
+
+    png = _make_png_bytes()
+    with TestClient(app_module.app) as c:
+        app_module._pipeline.sleep_s = 0.15
+
+        def _call(idx: int):
+            return c.post("/predict", files={"file": (f"q_{idx}.png", png, "image/png")})
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            responses = list(pool.map(_call, range(5)))
+
+        statuses = [r.status_code for r in responses]
+        assert 503 in statuses
+        rejected_resp = next(r for r in responses if r.status_code == 503)
+        assert rejected_resp.headers.get("Retry-After") == "1"
+        health = c.get("/health").json()
+        assert health["dynamic_batching"]["rejected_count"] >= 1
+
+
+def test_dynamic_batcher_timeout_504_does_not_break_service(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(app_module, "DRUPipeline", _FakePipeline)
+    monkeypatch.setenv("DRU_REVIEW_DB_PATH", str(tmp_path / "batch_504.db"))
+    monkeypatch.setenv("DRU_MEDIA_DIR", str(tmp_path / "media_504"))
+    monkeypatch.setenv("DRU_DYNAMIC_BATCHING", "true")
+    monkeypatch.setenv("DRU_INFERENCE_TIMEOUT_S", "0.08")
+    monkeypatch.setenv("DRU_BATCH_MAX_WAIT_MS", "10")
+    monkeypatch.delenv("S3_ENDPOINT", raising=False)
+    monkeypatch.delenv("MINIO_ENDPOINT", raising=False)
+
+    png = _make_png_bytes()
+    with TestClient(app_module.app) as c:
+        app_module._pipeline.sleep_s = 0.25
+        r_timeout = c.post("/predict", files={"file": ("slow.png", png, "image/png")})
+        assert r_timeout.status_code == 504
+
+        app_module._pipeline.sleep_s = 0.0
+        time.sleep(0.3)
+        r_ok = c.post("/predict", files={"file": ("fast.png", png, "image/png")})
+        assert r_ok.status_code == 200
+
+
+def test_media_local_static_decoupling_and_review_urls(client: TestClient) -> None:
+    png = _make_png_bytes()
+    resp = client.post("/predict/report", files={"file": ("media_case.png", png, "image/png")})
+    assert resp.status_code == 200
+    body = resp.json()
+    case_id = body["case_id"]
+    roi_url = body["roi_image_url"]
+    overlay_url = body["overlay_image_url"]
+
+    assert roi_url == f"/media/{case_id}/roi.png"
+    assert overlay_url == f"/media/{case_id}/overlay.png"
+    assert body["roi_crop_b64"] is None
+    assert body["mask_overlay_b64"] is None
+
+    r_roi = client.get(roi_url)
+    assert r_roi.status_code == 200
+    assert r_roi.headers["content-type"].startswith("image/png")
+    assert r_roi.content.startswith(b"\x89PNG")
+
+    r_ov = client.get(overlay_url)
+    assert r_ov.status_code == 200
+    assert r_ov.headers["content-type"].startswith("image/png")
+
+    r_case = client.get(f"/reviews/{case_id}")
+    assert r_case.status_code == 200
+    assert r_case.json()["roi_image_url"] == roi_url
+    assert r_case.json()["overlay_image_url"] == overlay_url
+
+
+def test_media_s3_store_with_mock_boto3(monkeypatch, tmp_path) -> None:
+    uploaded = []
+
+    class _FakeS3Client:
+        def head_bucket(self, Bucket):
+            return {}
+
+        def put_object(self, Bucket, Key, Body, ContentType):
+            uploaded.append(
+                {
+                    "bucket": Bucket,
+                    "key": Key,
+                    "size": len(Body),
+                    "content_type": ContentType,
+                }
+            )
+
+        def generate_presigned_url(self, ClientMethod, Params, ExpiresIn):
+            return f"https://minio.local:9000/{Params['Bucket']}/{Params['Key']}?sig=mock"
+
+    monkeypatch.setattr(boto3, "client", lambda *a, **kw: _FakeS3Client())
+    monkeypatch.setattr(app_module, "DRUPipeline", _FakePipeline)
+    monkeypatch.setenv("DRU_REVIEW_DB_PATH", str(tmp_path / "s3_test.db"))
+    monkeypatch.setenv("S3_ENDPOINT", "http://127.0.0.1:9000")
+    monkeypatch.setenv("S3_ACCESS_KEY", "minioadmin")
+    monkeypatch.setenv("S3_SECRET_KEY", "minioadmin")
+    monkeypatch.setenv("S3_BUCKET", "dru-test-bucket")
+
+    png = _make_png_bytes()
+    with TestClient(app_module.app) as c:
+        health = c.get("/health").json()
+        assert health["media_backend"] == "s3"
+
+        resp = c.post("/predict/report", files={"file": ("s3_case.png", png, "image/png")})
+        assert resp.status_code == 200
+        body = resp.json()
+        case_id = body["case_id"]
+        assert len(uploaded) == 2
+        assert uploaded[0]["bucket"] == "dru-test-bucket"
+        assert uploaded[0]["key"] == f"cases/{case_id}/roi.png"
+        assert uploaded[1]["key"] == f"cases/{case_id}/overlay.png"
+        assert body["roi_image_url"].startswith("https://minio.local:9000/dru-test-bucket/cases/")
+        assert c.get(f"/reviews/{case_id}").json()["overlay_image_url"] == body["overlay_image_url"]

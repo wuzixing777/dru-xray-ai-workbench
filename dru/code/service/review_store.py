@@ -77,6 +77,8 @@ class ReviewStore:
                     report_json TEXT NOT NULL,
                     final_radius_label INTEGER,
                     final_ulna_label INTEGER,
+                    roi_image_url TEXT,
+                    overlay_image_url TEXT,
                     reviewer TEXT,
                     review_comment TEXT,
                     created_at TEXT NOT NULL,
@@ -84,6 +86,14 @@ class ReviewStore:
                 )
                 """
             )
+            existing_cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(review_cases)").fetchall()
+            }
+            if "roi_image_url" not in existing_cols:
+                conn.execute("ALTER TABLE review_cases ADD COLUMN roi_image_url TEXT")
+            if "overlay_image_url" not in existing_cols:
+                conn.execute("ALTER TABLE review_cases ADD COLUMN overlay_image_url TEXT")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS review_audit_logs (
@@ -122,6 +132,8 @@ class ReviewStore:
             "report": json.loads(row["report_json"]),
             "final_radius_label": row["final_radius_label"],
             "final_ulna_label": row["final_ulna_label"],
+            "roi_image_url": row["roi_image_url"],
+            "overlay_image_url": row["overlay_image_url"],
             "reviewer": row["reviewer"],
             "review_comment": row["review_comment"],
             "created_at": row["created_at"],
@@ -146,8 +158,11 @@ class ReviewStore:
         filename: str,
         prediction: DRUPrediction,
         report: StructuredClinicalReport,
+        case_id: Optional[str] = None,
+        roi_image_url: Optional[str] = None,
+        overlay_image_url: Optional[str] = None,
     ) -> Dict[str, Any]:
-        case_id = str(uuid.uuid4())
+        case_id = case_id or str(uuid.uuid4())
         now = _utc_now_iso()
         initial_status = (
             ReviewStatus.PENDING_REVIEW
@@ -164,8 +179,8 @@ class ReviewStore:
                     case_id, filename, status, needs_review, detection_score, bbox_json,
                     ai_radius_label, ai_radius_probs_json, ai_ulna_label, ai_ulna_probs_json,
                     warnings_json, report_json, final_radius_label, final_ulna_label,
-                    reviewer, review_comment, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    roi_image_url, overlay_image_url, reviewer, review_comment, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     case_id,
@@ -182,6 +197,8 @@ class ReviewStore:
                     report.model_dump_json(),
                     final_r,
                     final_u,
+                    roi_image_url,
+                    overlay_image_url,
                     None,
                     None,
                     now,

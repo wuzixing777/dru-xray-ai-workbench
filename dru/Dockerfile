@@ -3,8 +3,13 @@ FROM pytorch/pytorch:2.5.1-cuda12.1-cudnn9-runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DRU_BACKEND=pytorch \
+    DRU_PRECISION=fp32 \
     DRU_DEVICE=cuda:0 \
-    DRU_MAX_CONCURRENCY=1
+    DRU_MAX_CONCURRENCY=1 \
+    DRU_DYNAMIC_BATCHING=true \
+    DRU_BATCH_MAX_SIZE=4 \
+    DRU_BATCH_MAX_WAIT_MS=20 \
+    DRU_BATCH_MAX_QUEUE_SIZE=32
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
