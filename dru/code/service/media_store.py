@@ -37,6 +37,10 @@ class MediaStore(ABC):
     def save_png(self, case_id: str, name: str, png_bytes: bytes) -> str:
         """Persist PNG bytes and return an accessible URL or path."""
 
+    @abstractmethod
+    def load_bytes(self, case_id: str, name: str) -> bytes:
+        """Load raw PNG bytes for an artifact previously saved via save_png."""
+
 
 class LocalStaticMediaStore(MediaStore):
     """Local filesystem storage served via FastAPI GET /media/{case_id}/{filename}."""
@@ -56,6 +60,13 @@ class LocalStaticMediaStore(MediaStore):
         target = case_dir / f"{safe_name}.png"
         target.write_bytes(png_bytes)
         return f"{self.url_prefix}/{safe_case}/{safe_name}.png"
+
+    def load_bytes(self, case_id: str, name: str) -> bytes:
+        safe_name = _validate_segment(name, "name")
+        target = self.resolve_local_path(case_id, f"{safe_name}.png")
+        if not target.is_file():
+            raise FileNotFoundError(f"Media file not found: {target}")
+        return target.read_bytes()
 
     def resolve_local_path(self, case_id: str, filename: str) -> Path:
         """Safely resolve a stored PNG path while preventing directory traversal."""
@@ -139,6 +150,13 @@ class S3MediaStore(MediaStore):
             )
         base = self.endpoint_url.rstrip("/")
         return f"{base}/{self.bucket}/{key}"
+
+    def load_bytes(self, case_id: str, name: str) -> bytes:
+        safe_case = _validate_segment(case_id, "case_id")
+        safe_name = _validate_segment(name, "name")
+        key = f"cases/{safe_case}/{safe_name}.png"
+        resp = self._client.get_object(Bucket=self.bucket, Key=key)
+        return resp["Body"].read()
 
 
 def create_media_store(cfg: PipelineConfig) -> MediaStore:

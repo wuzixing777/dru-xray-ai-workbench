@@ -1,6 +1,8 @@
 import asyncio
 import io
+import json
 import logging
+import mimetypes
 import os
 import time
 import uuid
@@ -10,7 +12,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
 
@@ -28,7 +31,9 @@ from .review_store import (
     InvalidStateTransitionError,
     ReviewStore,
 )
+from .task_queue import TaskBroker, create_task_broker
 from .vlm_reporter import DRUReportGenerator, StructuredClinicalReport
+from .worker import AsyncAnalysisWorker
 
 logging.basicConfig(
     level=logging.INFO,
@@ -46,13 +51,18 @@ _batcher: Optional[DynamicMicroBatcher] = None
 _media_store: Optional[MediaStore] = None
 _reporter: Optional[DRUReportGenerator] = None
 _review_store: Optional[ReviewStore] = None
+_task_broker: Optional[TaskBroker] = None
+_async_worker: Optional[AsyncAnalysisWorker] = None
 
 
-def _env_bool(name: str, default: bool) -> bool:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
+class AnalyzeTaskResponse(BaseModel):
+    task_id: str
+    case_id: str
+    filename: str
+    status: str
+    original_image_url: Optional[str] = None
+    events_url: str
+    result_url: str
 
 
 class PredictResponse(BaseModel):
@@ -93,44 +103,11 @@ class DecisionRequest(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global _cfg, _pipeline, _semaphore, _batcher, _media_store, _reporter, _review_store
+    global _task_broker, _async_worker
     backend = os.getenv("DRU_BACKEND", "pytorch").lower()
-    precision = os.getenv("DRU_PRECISION", "fp32").lower()
-    device = os.getenv("DRU_DEVICE", "cuda:0")
-    default_cfg = PipelineConfig()
-    review_db = Path(os.getenv("DRU_REVIEW_DB_PATH", str(default_cfg.review_db_path)))
-    media_dir = Path(os.getenv("DRU_MEDIA_DIR", str(default_cfg.media_dir)))
-
-    cfg = PipelineConfig(
-        device=device,
-        precision=precision,
-        max_concurrency=max(1, int(os.getenv("DRU_MAX_CONCURRENCY", "1"))),
-        inference_timeout_s=float(os.getenv("DRU_INFERENCE_TIMEOUT_S", "30.0")),
-        max_file_size_mb=max(1, int(os.getenv("DRU_MAX_FILE_SIZE_MB", "10"))),
-        max_batch_files=max(1, int(os.getenv("DRU_MAX_BATCH_FILES", "16"))),
-        max_batch_size=max(1, int(os.getenv("DRU_MAX_BATCH_SIZE", "8"))),
-        dynamic_batching=_env_bool("DRU_DYNAMIC_BATCHING", default_cfg.dynamic_batching),
-        batch_max_size=max(1, int(os.getenv("DRU_BATCH_MAX_SIZE", str(default_cfg.batch_max_size)))),
-        batch_max_wait_ms=max(1, int(os.getenv("DRU_BATCH_MAX_WAIT_MS", str(default_cfg.batch_max_wait_ms)))),
-        batch_max_queue_size=max(1, int(os.getenv("DRU_BATCH_MAX_QUEUE_SIZE", str(default_cfg.batch_max_queue_size)))),
-        review_db_path=review_db,
-        vlm_api_base=os.getenv("VLM_API_BASE", default_cfg.vlm_api_base),
-        vlm_api_key=os.getenv("VLM_API_KEY", default_cfg.vlm_api_key),
-        vlm_model=os.getenv("VLM_MODEL", default_cfg.vlm_model),
-        vlm_timeout_s=float(os.getenv("VLM_TIMEOUT_S", str(default_cfg.vlm_timeout_s))),
-        media_backend=os.getenv("DRU_MEDIA_BACKEND", default_cfg.media_backend),
-        media_dir=media_dir,
-        media_url_prefix=os.getenv("DRU_MEDIA_URL_PREFIX", default_cfg.media_url_prefix),
-        s3_endpoint=os.getenv("S3_ENDPOINT", os.getenv("MINIO_ENDPOINT", default_cfg.s3_endpoint)),
-        s3_access_key=os.getenv("S3_ACCESS_KEY", os.getenv("MINIO_ACCESS_KEY", default_cfg.s3_access_key)),
-        s3_secret_key=os.getenv("S3_SECRET_KEY", os.getenv("MINIO_SECRET_KEY", default_cfg.s3_secret_key)),
-        s3_bucket=os.getenv("S3_BUCKET", os.getenv("MINIO_BUCKET", default_cfg.s3_bucket)),
-        s3_region=os.getenv("S3_REGION", default_cfg.s3_region),
-        s3_public_url=os.getenv("S3_PUBLIC_URL", default_cfg.s3_public_url),
-        s3_use_presigned_url=_env_bool("S3_USE_PRESIGNED_URL", default_cfg.s3_use_presigned_url),
-    )
+    cfg = PipelineConfig.from_env()
     _cfg = cfg
     _semaphore = asyncio.Semaphore(cfg.max_concurrency)
-    _pipeline = DRUPipeline(config=cfg, backend=backend, precision=precision)  # type: ignore[arg-type]
     _media_store = create_media_store(cfg)
     _reporter = DRUReportGenerator(
         api_base=cfg.vlm_api_base,
@@ -139,32 +116,61 @@ async def lifespan(app: FastAPI):
         timeout_s=cfg.vlm_timeout_s,
     )
     _review_store = ReviewStore(cfg.review_db_path)
+    _task_broker = create_task_broker(cfg)
+    await _task_broker.start()
 
-    if cfg.dynamic_batching:
-        _batcher = DynamicMicroBatcher(
-            pipeline=_pipeline,
-            semaphore=_semaphore,
-            max_batch_size=cfg.batch_max_size,
-            max_wait_ms=cfg.batch_max_wait_ms,
-            max_queue_size=cfg.batch_max_queue_size,
-        )
-        await _batcher.start()
+    if cfg.load_models:
+        _pipeline = DRUPipeline(config=cfg, backend=backend, precision=cfg.precision)  # type: ignore[arg-type]
+        if cfg.dynamic_batching:
+            _batcher = DynamicMicroBatcher(
+                pipeline=_pipeline,
+                semaphore=_semaphore,
+                max_batch_size=cfg.batch_max_size,
+                max_wait_ms=cfg.batch_max_wait_ms,
+                max_queue_size=cfg.batch_max_queue_size,
+            )
+            await _batcher.start()
+        else:
+            _batcher = None
+
+        if cfg.worker_mode == "embedded":
+            _async_worker = AsyncAnalysisWorker(
+                broker=_task_broker,
+                pipeline=_pipeline,
+                media_store=_media_store,
+                reporter=_reporter,
+                review_store=_review_store,
+                semaphore=_semaphore,
+                max_retries=cfg.task_max_retries,
+            )
+            await _async_worker.start()
+        else:
+            _async_worker = None
     else:
+        _pipeline = None
         _batcher = None
+        _async_worker = None
 
     logger.info(
-        "DRU service started (backend=%s, precision=%s, device=%s, dynamic_batching=%s, media=%s, vlm=%s)",
-        _pipeline.backend,
-        _pipeline.precision,
-        _pipeline.device,
-        cfg.dynamic_batching,
+        "DRU service started (load_models=%s, backend=%s, precision=%s, queue=%s, worker_mode=%s, media=%s, vlm=%s)",
+        cfg.load_models,
+        _pipeline.backend if _pipeline else "gateway",
+        _pipeline.precision if _pipeline else "n/a",
+        _task_broker.backend_name,
+        cfg.worker_mode,
         _media_store.backend_name,
         _reporter.is_vlm_configured,
     )
     yield
+    if _async_worker is not None:
+        await _async_worker.stop()
+        _async_worker = None
     if _batcher is not None:
         await _batcher.stop()
         _batcher = None
+    if _task_broker is not None:
+        await _task_broker.close()
+        _task_broker = None
     _pipeline = None
     _semaphore = None
     _media_store = None
@@ -175,9 +181,19 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="DRU X-Ray Bone Grading & Clinical Report Service",
-    description="In-memory three-stage CV pipeline + VLM structured reporting + Human-in-the-Loop review FSM.",
-    version="1.2.0",
+    description="In-memory three-stage CV pipeline + Redis Streams/SSE async orchestration + VLM reporting + HITL review FSM.",
+    version="1.3.0",
     lifespan=lifespan,
+)
+
+_cors_raw = os.getenv("DRU_CORS_ORIGINS", "*").strip()
+_cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()] or ["*"]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=_cors_origins != ["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -240,22 +256,118 @@ def _require_review_ready() -> ReviewStore:
     return _review_store
 
 
+def _require_broker() -> TaskBroker:
+    if _task_broker is None:
+        raise HTTPException(status_code=503, detail="Task broker not initialized")
+    return _task_broker
+
+
 @app.get("/health")
-def health() -> Dict[str, Any]:
-    _require_ready()
+async def health() -> Dict[str, Any]:
+    if _cfg is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+    queue_stats = await _task_broker.stats() if _task_broker else {"backend": "none"}
     payload: Dict[str, Any] = {
         "status": "ok",
-        "backend": _pipeline.backend,  # type: ignore[union-attr]
-        "precision": _pipeline.precision,  # type: ignore[union-attr]
-        "device": str(_pipeline.device),  # type: ignore[union-attr]
-        "max_concurrency": _cfg.max_concurrency,  # type: ignore[union-attr]
+        "models_loaded": _pipeline is not None,
+        "backend": _pipeline.backend if _pipeline else "gateway",
+        "precision": _pipeline.precision if _pipeline else "n/a",
+        "device": str(_pipeline.device) if _pipeline else "n/a",
+        "max_concurrency": _cfg.max_concurrency,
         "media_backend": _media_store.backend_name if _media_store else "none",
+        "queue_backend": _task_broker.backend_name if _task_broker else "none",
+        "worker_mode": _cfg.worker_mode,
+        "queue_stats": queue_stats,
         "vlm_configured": _reporter.is_vlm_configured if _reporter else False,
         "dynamic_batching": _batcher.stats() if _batcher else {"enabled": False},
     }
-    if _pipeline.backend == "onnx":  # type: ignore[union-attr]
-        payload["providers"] = _pipeline.active_providers  # type: ignore[union-attr]
+    if _pipeline is not None and _pipeline.backend == "onnx":
+        payload["providers"] = _pipeline.active_providers
     return payload
+
+
+@app.post("/tasks/analyze", response_model=AnalyzeTaskResponse, status_code=202)
+async def submit_async_analysis(file: UploadFile = File(...)) -> AnalyzeTaskResponse:
+    if _cfg is None or _media_store is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+    broker = _require_broker()
+    filename = file.filename or "upload"
+    max_bytes = _cfg.max_file_size_mb * 1024 * 1024
+    img = await _read_and_validate_image(file, max_bytes)
+
+    def _encode_png(im: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        im.convert("RGB").save(buf, format="PNG")
+        return buf.getvalue()
+
+    png_bytes = await run_in_threadpool(_encode_png, img)
+    task_id = str(uuid.uuid4())
+    case_id = task_id
+    original_url = await run_in_threadpool(_media_store.save_png, case_id, "original", png_bytes)
+    await broker.enqueue(
+        task_id=task_id,
+        case_id=case_id,
+        filename=filename,
+        original_image_url=original_url,
+    )
+    return AnalyzeTaskResponse(
+        task_id=task_id,
+        case_id=case_id,
+        filename=filename,
+        status="QUEUED",
+        original_image_url=original_url,
+        events_url=f"/tasks/{task_id}/events",
+        result_url=f"/tasks/{task_id}",
+    )
+
+
+@app.get("/tasks")
+async def list_tasks(limit: int = Query(30, ge=1, le=100)) -> Dict[str, Any]:
+    broker = _require_broker()
+    items = await broker.list_tasks(limit=limit)
+    return {"total": len(items), "items": items}
+
+
+@app.get("/tasks/{task_id}")
+async def get_task_status(task_id: str) -> Dict[str, Any]:
+    broker = _require_broker()
+    snap = await broker.get_task(task_id)
+    if snap is None:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+    return snap
+
+
+@app.get("/tasks/{task_id}/events")
+async def stream_task_events(
+    task_id: str,
+    request: Request,
+    last_event_id: Optional[str] = Query(None),
+) -> StreamingResponse:
+    broker = _require_broker()
+    snap = await broker.get_task(task_id)
+    if snap is None:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+    resume_id = request.headers.get("last-event-id") or last_event_id
+
+    async def _event_generator():
+        async for ev in broker.subscribe_events(task_id, last_event_id=resume_id):
+            if await request.is_disconnected():
+                break
+            if ev is None:
+                yield ": heartbeat\n\n"
+            else:
+                payload = json.dumps(ev.to_dict(), ensure_ascii=False)
+                yield f"id: {ev.event_id}\nevent: stage\ndata: {payload}\n\n"
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/media/{case_id}/{filename}")
@@ -454,3 +566,24 @@ async def submit_review_decision(case_id: str, req: DecisionRequest) -> Dict[str
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/workbench")
+@app.get("/workbench/{asset_path:path}")
+def serve_workbench(asset_path: str = "index.html") -> FileResponse:
+    if _cfg is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+    dist_dir = _cfg.frontend_dist_dir.resolve()
+    index_file = dist_dir / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Frontend workbench is not built yet. Run `npm run build` in dru/frontend.",
+        )
+    rel = asset_path.lstrip("/") or "index.html"
+    candidate = (dist_dir / rel).resolve()
+    if dist_dir not in candidate.parents and candidate != dist_dir:
+        raise HTTPException(status_code=404, detail="Invalid asset path")
+    target = candidate if candidate.is_file() else index_file
+    media_type, _ = mimetypes.guess_type(str(target))
+    return FileResponse(path=target, media_type=media_type)

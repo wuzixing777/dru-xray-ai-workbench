@@ -4,7 +4,7 @@ import sys
 import time
 from dataclasses import dataclass, asdict
 from types import SimpleNamespace
-from typing import Dict, List, Literal, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Union
 
 import cv2
 import numpy as np
@@ -93,11 +93,53 @@ def _crop_roi_from_box(
     return img_rgb[ymin:ymax, xmin:xmax].copy(), [xmin, ymin, xmax, ymax], score
 
 
-def encode_rgb_to_png_b64(img_rgb: np.ndarray) -> str:
-    """Encode an RGB uint8 numpy array as a base64 PNG string."""
+def encode_rgb_to_png_bytes(img_rgb: np.ndarray) -> bytes:
+    """Encode an RGB uint8 numpy array as raw PNG bytes."""
     buf = io.BytesIO()
     Image.fromarray(img_rgb.astype(np.uint8)).save(buf, format="PNG")
-    return base64.b64encode(buf.getvalue()).decode("ascii")
+    return buf.getvalue()
+
+
+def encode_rgb_to_png_b64(img_rgb: np.ndarray) -> str:
+    """Encode an RGB uint8 numpy array as a base64 PNG string."""
+    return base64.b64encode(encode_rgb_to_png_bytes(img_rgb)).decode("ascii")
+
+
+def encode_rgba_mask_png(
+    mask: np.ndarray, rgb: Tuple[int, int, int], alpha: int = 180
+) -> bytes:
+    """Encode a boolean mask as a transparent RGBA PNG with colored foreground."""
+    h, w = mask.shape[:2]
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    if np.any(mask):
+        rgba[mask, 0] = rgb[0]
+        rgba[mask, 1] = rgb[1]
+        rgba[mask, 2] = rgb[2]
+        rgba[mask, 3] = alpha
+    buf = io.BytesIO()
+    Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def extract_svg_contours(
+    mask: np.ndarray, epsilon_ratio: float = 0.008
+) -> List[List[List[int]]]:
+    """Extract simplified polygon contours in ROI pixel coordinates for SVG overlay."""
+    if not np.any(mask):
+        return []
+    contours, _ = cv2.findContours(
+        mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+    )
+    polygons: List[List[List[int]]] = []
+    for cnt in contours:
+        if len(cnt) < 3:
+            continue
+        peri = cv2.arcLength(cnt, True)
+        approx = cv2.approxPolyDP(cnt, epsilon_ratio * peri, True)
+        pts = approx.reshape(-1, 2)
+        if len(pts) >= 3:
+            polygons.append([[int(x), int(y)] for x, y in pts])
+    return polygons
 
 
 def render_mask_overlay(
@@ -505,3 +547,117 @@ class DRUPipeline:
     ) -> DRUPrediction:
         """Run full in-memory inference on a single PIL Image."""
         return self.predict_batch([image], max_batch_size=1, return_visuals=return_visuals)[0]
+
+    def predict_staged(
+        self,
+        image: Image.Image,
+        on_stage: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+    ) -> Tuple[DRUPrediction, Dict[str, Any]]:
+        """Run single-image inference with per-stage callbacks and decoupled RGBA/SVG artifacts."""
+        t0 = time.perf_counter()
+        rgb_img = image.convert("RGB")
+        img_rgb = np.array(rgb_img)
+        img_h, img_w = img_rgb.shape[:2]
+        uald_arr = _prepare_uald_array(rgb_img)
+
+        t_det0 = time.perf_counter()
+        roi_rgb, bbox, det_score = self._detect_roi_batch([img_rgb])[0]
+        t_det = round((time.perf_counter() - t_det0) * 1000.0, 2)
+        roi_h, roi_w = roi_rgb.shape[:2]
+        roi_png = encode_rgb_to_png_bytes(roi_rgb)
+        if on_stage is not None:
+            on_stage(
+                "DETECTING",
+                {
+                    "bbox": bbox,
+                    "detection_score": round(det_score, 4),
+                    "image_size": [img_w, img_h],
+                    "roi_size": [roi_w, roi_h],
+                    "detection_ms": t_det,
+                },
+            )
+
+        t_seg0 = time.perf_counter()
+        bone_crops_list, raw_masks_list = self._segment_bones_batch([roi_rgb])
+        bone_crops = bone_crops_list[0]
+        raw_masks = raw_masks_list[0]
+        t_seg = round((time.perf_counter() - t_seg0) * 1000.0, 2)
+
+        ulna_mask = raw_masks["ulna"]
+        radius_mask = raw_masks["radius"]
+        ulna_mask_png = encode_rgba_mask_png(ulna_mask, (66, 135, 245))
+        radius_mask_png = encode_rgba_mask_png(radius_mask, (46, 204, 113))
+        overlay_rgb = render_mask_overlay(roi_rgb, ulna_mask, radius_mask)
+        overlay_png = encode_rgb_to_png_bytes(overlay_rgb)
+        contours = {
+            "ulna": extract_svg_contours(ulna_mask),
+            "radius": extract_svg_contours(radius_mask),
+        }
+        if on_stage is not None:
+            on_stage(
+                "SEGMENTING",
+                {
+                    "ulna_has_mask": bool(np.any(ulna_mask)),
+                    "radius_has_mask": bool(np.any(radius_mask)),
+                    "contours": contours,
+                    "segmentation_ms": t_seg,
+                },
+            )
+
+        t_cls0 = time.perf_counter()
+        r_lbl, r_probs = self._classify_bone_batch(
+            [bone_crops["radius"]], "radius", [uald_arr]
+        )[0]
+        u_lbl, u_probs = self._classify_bone_batch(
+            [bone_crops["ulna"]], "ulna", [uald_arr]
+        )[0]
+        t_cls = round((time.perf_counter() - t_cls0) * 1000.0, 2)
+        needs_review, warnings = self._evaluate_warnings(
+            det_score, r_lbl, r_probs, u_lbl, u_probs
+        )
+        if on_stage is not None:
+            on_stage(
+                "CLASSIFYING",
+                {
+                    "radius_label": r_lbl,
+                    "radius_probs": r_probs,
+                    "ulna_label": u_lbl,
+                    "ulna_probs": u_probs,
+                    "needs_review": needs_review,
+                    "warnings": warnings,
+                    "classification_ms": t_cls,
+                },
+            )
+
+        total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        pred = DRUPrediction(
+            bbox=bbox,
+            detection_score=round(det_score, 4),
+            radius_label=r_lbl,
+            radius_probs=r_probs,
+            ulna_label=u_lbl,
+            ulna_probs=u_probs,
+            needs_review=needs_review,
+            warnings=warnings,
+            timings_ms={
+                "detection": t_det,
+                "segmentation": t_seg,
+                "classification": t_cls,
+                "total": total_ms,
+            },
+            roi_crop_b64=base64.b64encode(roi_png).decode("ascii"),
+            mask_overlay_b64=base64.b64encode(overlay_png).decode("ascii"),
+        )
+        artifacts: Dict[str, Any] = {
+            "roi_png": roi_png,
+            "ulna_mask_png": ulna_mask_png,
+            "radius_mask_png": radius_mask_png,
+            "overlay_png": overlay_png,
+            "contours": contours,
+            "image_meta": {
+                "image_size": [img_w, img_h],
+                "roi_size": [roi_w, roi_h],
+                "bbox": bbox,
+            },
+        }
+        return pred, artifacts

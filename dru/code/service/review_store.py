@@ -56,6 +56,8 @@ class ReviewStore:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=10.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=10000")
         return conn
 
     def _init_schema(self) -> None:
@@ -79,6 +81,11 @@ class ReviewStore:
                     final_ulna_label INTEGER,
                     roi_image_url TEXT,
                     overlay_image_url TEXT,
+                    original_image_url TEXT,
+                    ulna_mask_url TEXT,
+                    radius_mask_url TEXT,
+                    contours_json TEXT,
+                    image_meta_json TEXT,
                     reviewer TEXT,
                     review_comment TEXT,
                     created_at TEXT NOT NULL,
@@ -94,6 +101,15 @@ class ReviewStore:
                 conn.execute("ALTER TABLE review_cases ADD COLUMN roi_image_url TEXT")
             if "overlay_image_url" not in existing_cols:
                 conn.execute("ALTER TABLE review_cases ADD COLUMN overlay_image_url TEXT")
+            for col in (
+                "original_image_url",
+                "ulna_mask_url",
+                "radius_mask_url",
+                "contours_json",
+                "image_meta_json",
+            ):
+                if col not in existing_cols:
+                    conn.execute(f"ALTER TABLE review_cases ADD COLUMN {col} TEXT")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS review_audit_logs (
@@ -134,6 +150,15 @@ class ReviewStore:
             "final_ulna_label": row["final_ulna_label"],
             "roi_image_url": row["roi_image_url"],
             "overlay_image_url": row["overlay_image_url"],
+            "original_image_url": row["original_image_url"],
+            "ulna_mask_url": row["ulna_mask_url"],
+            "radius_mask_url": row["radius_mask_url"],
+            "contours": (
+                json.loads(row["contours_json"])
+                if row["contours_json"]
+                else {"ulna": [], "radius": []}
+            ),
+            "image_meta": json.loads(row["image_meta_json"]) if row["image_meta_json"] else {},
             "reviewer": row["reviewer"],
             "review_comment": row["review_comment"],
             "created_at": row["created_at"],
@@ -161,6 +186,11 @@ class ReviewStore:
         case_id: Optional[str] = None,
         roi_image_url: Optional[str] = None,
         overlay_image_url: Optional[str] = None,
+        original_image_url: Optional[str] = None,
+        ulna_mask_url: Optional[str] = None,
+        radius_mask_url: Optional[str] = None,
+        contours: Optional[Dict[str, Any]] = None,
+        image_meta: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         case_id = case_id or str(uuid.uuid4())
         now = _utc_now_iso()
@@ -179,8 +209,10 @@ class ReviewStore:
                     case_id, filename, status, needs_review, detection_score, bbox_json,
                     ai_radius_label, ai_radius_probs_json, ai_ulna_label, ai_ulna_probs_json,
                     warnings_json, report_json, final_radius_label, final_ulna_label,
-                    roi_image_url, overlay_image_url, reviewer, review_comment, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    roi_image_url, overlay_image_url, original_image_url,
+                    ulna_mask_url, radius_mask_url, contours_json, image_meta_json,
+                    reviewer, review_comment, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     case_id,
@@ -199,6 +231,11 @@ class ReviewStore:
                     final_u,
                     roi_image_url,
                     overlay_image_url,
+                    original_image_url,
+                    ulna_mask_url,
+                    radius_mask_url,
+                    json.dumps(contours or {"ulna": [], "radius": []}),
+                    json.dumps(image_meta or {}),
                     None,
                     None,
                     now,

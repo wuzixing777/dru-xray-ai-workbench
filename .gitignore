@@ -18,8 +18,14 @@ data/
 *.pt
 *.onnx
 *.db
+*.db-wal
+*.db-shm
 *.tfevents*
 events.out.tfevents.*
 
 # Runtime service media
 dru/code/service/media/
+
+# Frontend build & dependencies
+dru/frontend/node_modules/
+dru/frontend/dist/

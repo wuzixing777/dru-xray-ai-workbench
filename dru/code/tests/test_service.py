@@ -96,6 +96,59 @@ class _FakePipeline:
                 )
         return results
 
+    def predict_staged(self, image: Image.Image, on_stage=None):
+        pred = self.predict(image, return_visuals=True)
+        if on_stage is not None:
+            on_stage(
+                "DETECTING",
+                {
+                    "bbox": pred.bbox,
+                    "detection_score": pred.detection_score,
+                    "image_size": list(image.size),
+                    "roi_size": [40, 40],
+                    "detection_ms": 5.0,
+                },
+            )
+        contours = {
+            "ulna": [[[10, 10], [30, 10], [30, 30]]],
+            "radius": [[[5, 5], [20, 5], [20, 20]]],
+        }
+        if on_stage is not None:
+            on_stage(
+                "SEGMENTING",
+                {
+                    "ulna_has_mask": True,
+                    "radius_has_mask": True,
+                    "contours": contours,
+                    "segmentation_ms": 2.0,
+                },
+            )
+            on_stage(
+                "CLASSIFYING",
+                {
+                    "radius_label": pred.radius_label,
+                    "radius_probs": pred.radius_probs,
+                    "ulna_label": pred.ulna_label,
+                    "ulna_probs": pred.ulna_probs,
+                    "needs_review": pred.needs_review,
+                    "warnings": pred.warnings,
+                    "classification_ms": 3.0,
+                },
+            )
+        png = _make_png_bytes(40, 40)
+        return pred, {
+            "roi_png": png,
+            "ulna_mask_png": png,
+            "radius_mask_png": png,
+            "overlay_png": png,
+            "contours": contours,
+            "image_meta": {
+                "image_size": list(image.size),
+                "roi_size": [40, 40],
+                "bbox": pred.bbox,
+            },
+        }
+
 
 @pytest.fixture
 def client(monkeypatch, tmp_path):
@@ -476,3 +529,254 @@ def test_media_s3_store_with_mock_boto3(monkeypatch, tmp_path) -> None:
         assert uploaded[1]["key"] == f"cases/{case_id}/overlay.png"
         assert body["roi_image_url"].startswith("https://minio.local:9000/dru-test-bucket/cases/")
         assert c.get(f"/reviews/{case_id}").json()["overlay_image_url"] == body["overlay_image_url"]
+
+
+def _parse_sse_events(raw_text: str) -> List[dict]:
+    events: List[dict] = []
+    for block in raw_text.strip().split("\n\n"):
+        if not block.strip() or block.lstrip().startswith(":"):
+            continue
+        ev_id = None
+        ev_name = None
+        data_line = None
+        for line in block.splitlines():
+            if line.startswith("id: "):
+                ev_id = line[4:].strip()
+            elif line.startswith("event: "):
+                ev_name = line[7:].strip()
+            elif line.startswith("data: "):
+                data_line = line[6:].strip()
+        if data_line:
+            parsed = json.loads(data_line)
+            parsed["_sse_id"] = ev_id
+            parsed["_sse_event"] = ev_name
+            events.append(parsed)
+    return events
+
+
+def test_async_task_sse_full_flow_and_last_event_id_replay(client) -> None:
+    png = _make_png_bytes(80, 80)
+    resp = client.post(
+        "/tasks/analyze",
+        files={"file": ("async_wrist.png", png, "image/png")},
+    )
+    assert resp.status_code == 202
+    enqueue_body = resp.json()
+    task_id = enqueue_body["task_id"]
+    case_id = enqueue_body["case_id"]
+    assert enqueue_body["status"] == "QUEUED"
+
+    with client.stream("GET", f"/tasks/{task_id}/events") as sse_resp:
+        assert sse_resp.status_code == 200
+        assert sse_resp.headers["content-type"].startswith("text/event-stream")
+        raw_sse = "".join(sse_resp.iter_text())
+
+    events = _parse_sse_events(raw_sse)
+    stages = [e["stage"] for e in events]
+    assert stages == [
+        "QUEUED",
+        "DETECTING",
+        "SEGMENTING",
+        "CLASSIFYING",
+        "REPORTING",
+        "COMPLETED",
+    ]
+    assert events[-1]["progress"] == 100
+
+    # Replay from Last-Event-ID of SEGMENTING (index 2) -> only CLASSIFYING, REPORTING, COMPLETED
+    seg_id = events[2]["_sse_id"]
+    with client.stream(
+        "GET",
+        f"/tasks/{task_id}/events",
+        headers={"Last-Event-ID": str(seg_id)},
+    ) as replay_resp:
+        assert replay_resp.status_code == 200
+        replay_events = _parse_sse_events("".join(replay_resp.iter_text()))
+    assert [e["stage"] for e in replay_events] == ["CLASSIFYING", "REPORTING", "COMPLETED"]
+
+    # Verify decoupled 5-layer media URLs + contours in ReviewStore
+    case_resp = client.get(f"/reviews/{case_id}")
+    assert case_resp.status_code == 200
+    case = case_resp.json()
+    assert case["contours"]["ulna"]
+    assert case["image_meta"]["roi_size"] == [40, 40]
+    for url_key in (
+        "original_image_url",
+        "roi_image_url",
+        "ulna_mask_url",
+        "radius_mask_url",
+        "overlay_image_url",
+    ):
+        url = case[url_key]
+        assert url is not None
+        img_resp = client.get(url)
+        assert img_resp.status_code == 200
+        assert img_resp.content.startswith(b"\x89PNG")
+
+
+def test_async_task_retry_and_dlq_on_failure(monkeypatch, tmp_path) -> None:
+    class _FailingPipeline(_FakePipeline):
+        def predict_staged(self, image: Image.Image, on_stage=None):
+            raise RuntimeError("simulated GPU OOM")
+
+    monkeypatch.setattr(app_module, "DRUPipeline", _FailingPipeline)
+    monkeypatch.setenv("DRU_REVIEW_DB_PATH", str(tmp_path / "dlq_test.db"))
+    monkeypatch.setenv("DRU_MEDIA_DIR", str(tmp_path / "media"))
+    monkeypatch.setenv("DRU_TASK_MAX_RETRIES", "2")
+    monkeypatch.setenv("DRU_QUEUE_BACKEND", "memory")
+
+    png = _make_png_bytes()
+    with TestClient(app_module.app) as c:
+        r = c.post("/tasks/analyze", files={"file": ("bad.png", png, "image/png")})
+        assert r.status_code == 202
+        task_id = r.json()["task_id"]
+
+        with c.stream("GET", f"/tasks/{task_id}/events") as sse_resp:
+            events = _parse_sse_events("".join(sse_resp.iter_text()))
+
+        assert events[-1]["stage"] == "FAILED"
+        assert events[-1]["payload"]["dlq"] is True
+        snap = c.get(f"/tasks/{task_id}").json()
+        assert snap["attempt"] == 2
+        assert "simulated GPU OOM" in snap["error"]
+        health = c.get("/health").json()
+        assert health["queue_stats"]["dlq_length"] == 1
+
+
+def test_gateway_mode_without_models(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("DRU_LOAD_MODELS", "false")
+    monkeypatch.setenv("DRU_WORKER_MODE", "external")
+    monkeypatch.setenv("DRU_QUEUE_BACKEND", "memory")
+    monkeypatch.setenv("DRU_REVIEW_DB_PATH", str(tmp_path / "gw.db"))
+    monkeypatch.setenv("DRU_MEDIA_DIR", str(tmp_path / "media"))
+
+    png = _make_png_bytes()
+    with TestClient(app_module.app) as c:
+        health = c.get("/health").json()
+        assert health["status"] == "ok"
+        assert health["models_loaded"] is False
+        assert health["backend"] == "gateway"
+
+        r_async = c.post("/tasks/analyze", files={"file": ("gw.png", png, "image/png")})
+        assert r_async.status_code == 202
+
+        r_sync = c.post("/predict", files={"file": ("gw.png", png, "image/png")})
+        assert r_sync.status_code == 503
+
+
+def test_workbench_static_serving(monkeypatch, tmp_path) -> None:
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    (dist_dir / "index.html").write_text("<html><body>DRU Workbench</body></html>", encoding="utf-8")
+
+    monkeypatch.setattr(app_module, "DRUPipeline", _FakePipeline)
+    monkeypatch.setenv("DRU_FRONTEND_DIST", str(dist_dir))
+    monkeypatch.setenv("DRU_REVIEW_DB_PATH", str(tmp_path / "wb.db"))
+    monkeypatch.setenv("DRU_MEDIA_DIR", str(tmp_path / "media"))
+
+    with TestClient(app_module.app) as c:
+        r = c.get("/workbench")
+        assert r.status_code == 200
+        assert "DRU Workbench" in r.text
+
+
+def test_redis_stream_broker_contract_with_fake_redis() -> None:
+    import asyncio
+    from service.task_queue import RedisStreamBroker
+
+    class _FakeAsyncRedis:
+        def __init__(self) -> None:
+            self.hashes = {}
+            self.lists = {}
+            self.streams = {}
+            self.groups = set()
+            self.acked = []
+            self._seq = 0
+
+        async def xgroup_create(self, name, groupname, id="0", mkstream=False):
+            self.groups.add((name, groupname))
+
+        async def hset(self, key, mapping):
+            self.hashes.setdefault(key, {}).update({k: str(v) for k, v in mapping.items()})
+
+        async def hget(self, key, field):
+            return self.hashes.get(key, {}).get(field)
+
+        async def hgetall(self, key):
+            return dict(self.hashes.get(key, {}))
+
+        async def expire(self, key, ttl):
+            return True
+
+        async def lpush(self, key, val):
+            self.lists.setdefault(key, []).insert(0, val)
+
+        async def ltrim(self, key, start, end):
+            self.lists[key] = self.lists.get(key, [])[start : end + 1]
+
+        async def lrange(self, key, start, end):
+            return self.lists.get(key, [])[start : end + 1]
+
+        async def xadd(self, key, fields):
+            self._seq += 1
+            entry_id = f"{self._seq}-0"
+            self.streams.setdefault(key, []).append((entry_id, {k: str(v) for k, v in fields.items()}))
+            return entry_id
+
+        async def xautoclaim(self, *args, **kwargs):
+            return ("0-0", [], [])
+
+        async def xreadgroup(self, groupname, consumername, streams, count=1, block=500):
+            key = next(iter(streams.keys()))
+            entries = self.streams.get(key, [])
+            if not entries:
+                return []
+            return [(key, [entries.pop(0)])]
+
+        async def xack(self, key, groupname, entry_id):
+            self.acked.append((key, groupname, entry_id))
+
+        async def xread(self, streams, count=50, block=1000):
+            key, cursor = next(iter(streams.items()))
+            cursor_num = 0 if cursor == "0-0" else int(str(cursor).split("-")[0])
+            out = [
+                (eid, fields)
+                for eid, fields in self.streams.get(key, [])
+                if int(eid.split("-")[0]) > cursor_num
+            ]
+            return [(key, out)] if out else []
+
+        async def xlen(self, key):
+            return len(self.streams.get(key, []))
+
+        async def aclose(self):
+            return None
+
+    async def _run() -> None:
+        fake = _FakeAsyncRedis()
+        broker = RedisStreamBroker("redis://fake:6379/0", redis_client=fake)
+        await broker.start()
+        assert ("dru:tasks:stream", "dru-workers") in fake.groups
+
+        snap = await broker.enqueue("t1", "c1", "wrist.png", "/media/c1/original.png")
+        assert snap["status"] == "QUEUED"
+
+        msg = await broker.consume("worker-1", block_ms=10)
+        assert msg is not None
+        assert msg.task_id == "t1"
+
+        await broker.publish_event("t1", "DETECTING", "ok", payload={"detection_score": 0.99})
+        await broker.publish_event("t1", "COMPLETED", "done", result={"case_id": "c1"})
+        await broker.ack(msg.stream_id)
+        assert len(fake.acked) == 1
+
+        seen = []
+        async for ev in broker.subscribe_events("t1"):
+            if ev is not None:
+                seen.append(ev.stage)
+        assert seen == ["QUEUED", "DETECTING", "COMPLETED"]
+
+        stats = await broker.stats()
+        assert stats["backend"] == "redis"
+
+    asyncio.run(_run())

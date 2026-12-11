@@ -32,7 +32,26 @@ python -m service.benchmark --backend pytorch --device cuda:0
 uvicorn service.app:app --host 0.0.0.0 --port 8000
 ```
 
-服务启动后可访问 `http://localhost:8000/docs` 测试 `GET /health`、`POST /predict` 与 `POST /predict/batch` 接口。
+服务启动后可访问 `http://localhost:8000/docs` 测试 `GET /health`、`POST /predict`、`POST /predict/batch`、`POST /predict/report` 与 `/reviews/*` 接口。
+
+## 二（补充）、 异步任务队列（Redis Streams / SSE）与 Vue Canvas/SVG 审阅工作台
+
+1. **单机一体化启动（内置异步队列 + `/workbench` 静态托管）**：
+   ```bash
+   cd ./frontend
+   npm install && npm run build
+   cd ../code
+   DRU_BACKEND=onnx DRU_PRECISION=fp16 uvicorn service.app:app --host 0.0.0.0 --port 8000
+   ```
+   浏览器访问 `http://localhost:8000/workbench` 即可使用「上传 → SSE 进度推送 → Canvas/SVG 图层叠加对比 → 人工纠偏状态机」完整工作台。
+
+2. **分布式解耦启动（Redis Streams + 独立 GPU Worker + Nginx 前端）**：
+   ```bash
+   docker compose up --build
+   ```
+   - `api` 服务以 `DRU_LOAD_MODELS=false` 轻量网关模式运行（0 显存占用），负责接收上传与 SSE 推送；
+   - `worker` 服务以 `python -m service.worker` 消费 `dru:tasks:stream`（支持 `XACK`、`XAUTOCLAIM` 故障转移与 `dru:tasks:dlq` 死信队列）；
+   - `frontend`（`http://localhost:8080`）通过 Nginx 反向代理 `/tasks`、`/reviews`、`/media` 与 SSE 事件流。
 
 ## 三、 离线脚本批处理（兼容模式）
 
