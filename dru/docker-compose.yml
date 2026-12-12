@@ -14,6 +14,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: gateway
     ports:
       - "8000:8000"
     environment:
@@ -23,6 +24,15 @@ services:
       DRU_WORKER_MODE: "external"
       DRU_REVIEW_DB_PATH: "/data/review_cases.db"
       DRU_MEDIA_DIR: "/data/media"
+      DRU_MEDIA_BACKEND: "${DRU_MEDIA_BACKEND:-auto}"
+      S3_ENDPOINT: "${S3_ENDPOINT:-}"
+      S3_ACCESS_KEY: "${S3_ACCESS_KEY:-}"
+      S3_SECRET_KEY: "${S3_SECRET_KEY:-}"
+      S3_BUCKET: "${S3_BUCKET:-dru-media}"
+      S3_PUBLIC_URL: "${S3_PUBLIC_URL:-}"
+      VLM_API_BASE: "${VLM_API_BASE:-}"
+      VLM_API_KEY: "${VLM_API_KEY:-}"
+      VLM_MODEL: "${VLM_MODEL:-}"
     volumes:
       - dru_data:/data
     depends_on:
@@ -33,20 +43,38 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: worker
     command: ["python", "-m", "service.worker"]
     environment:
       DRU_BACKEND: "onnx"
       DRU_PRECISION: "fp16"
-      DRU_DEVICE: "cuda:0"
+      DRU_DEVICE: "${DRU_DEVICE:-cuda:0}"
       DRU_QUEUE_BACKEND: "redis"
       REDIS_URL: "redis://redis:6379/0"
       DRU_REVIEW_DB_PATH: "/data/review_cases.db"
       DRU_MEDIA_DIR: "/data/media"
+      DRU_MEDIA_BACKEND: "${DRU_MEDIA_BACKEND:-auto}"
+      S3_ENDPOINT: "${S3_ENDPOINT:-}"
+      S3_ACCESS_KEY: "${S3_ACCESS_KEY:-}"
+      S3_SECRET_KEY: "${S3_SECRET_KEY:-}"
+      S3_BUCKET: "${S3_BUCKET:-dru-media}"
+      S3_PUBLIC_URL: "${S3_PUBLIC_URL:-}"
+      VLM_API_BASE: "${VLM_API_BASE:-}"
+      VLM_API_KEY: "${VLM_API_KEY:-}"
+      VLM_MODEL: "${VLM_MODEL:-}"
     volumes:
       - dru_data:/data
     depends_on:
       redis:
         condition: service_healthy
+    # Uncomment on hosts with NVIDIA Container Toolkit to pass through GPU:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
 
   frontend:
     build:

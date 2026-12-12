@@ -149,6 +149,28 @@ class _FakePipeline:
             },
         }
 
+    def predict_from_bbox(self, image: Image.Image, bbox: List[int]):
+        pred = self.predict(image, return_visuals=True)
+        pred.bbox = list(bbox)
+        pred.detection_score = 1.0
+        png = _make_png_bytes(max(1, bbox[2] - bbox[0]), max(1, bbox[3] - bbox[1]))
+        contours = {
+            "ulna": [[[10, 10], [30, 10], [30, 30]]],
+            "radius": [[[5, 5], [20, 5], [20, 20]]],
+        }
+        return pred, {
+            "roi_png": png,
+            "ulna_mask_png": png,
+            "radius_mask_png": png,
+            "overlay_png": png,
+            "contours": contours,
+            "image_meta": {
+                "image_size": list(image.size),
+                "roi_size": [max(1, bbox[2] - bbox[0]), max(1, bbox[3] - bbox[1])],
+                "bbox": list(bbox),
+            },
+        }
+
 
 @pytest.fixture
 def client(monkeypatch, tmp_path):
@@ -780,3 +802,310 @@ def test_redis_stream_broker_contract_with_fake_redis() -> None:
         assert stats["backend"] == "redis"
 
     asyncio.run(_run())
+
+
+def test_review_fsm_concurrent_claim_optimistic_lock(client: TestClient) -> None:
+    app_module._pipeline.low_confidence_mode = True
+    png = _make_png_bytes()
+    r_rep = client.post("/predict/report", files={"file": ("race.png", png, "image/png")})
+    assert r_rep.status_code == 200
+    case_id = r_rep.json()["case_id"]
+
+    def _claim(idx: int):
+        return client.post(f"/reviews/{case_id}/claim", json={"reviewer": f"dr_{idx}"})
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(_claim, range(6)))
+
+    statuses = [r.status_code for r in results]
+    assert statuses.count(200) == 1
+    assert statuses.count(409) == 5
+
+    case = client.get(f"/reviews/{case_id}").json()
+    assert case["status"] == "IN_REVIEW"
+    assert len(case["audit_logs"]) == 2
+
+
+def test_review_store_create_case_idempotent_on_retry(tmp_path) -> None:
+    from service.review_store import ReviewStore
+    from service.vlm_reporter import DRUReportGenerator
+
+    store = ReviewStore(tmp_path / "idempotent.db")
+    pred = DRUPrediction(
+        bbox=[1, 2, 30, 40],
+        detection_score=0.99,
+        radius_label=0,
+        radius_probs=[0.95, 0.05],
+        ulna_label=1,
+        ulna_probs=[0.1, 0.9],
+        needs_review=False,
+        warnings=[],
+        timings_ms={"total": 10.0},
+    )
+    report = DRUReportGenerator().generate(pred)
+    c1 = store.create_case("retry.png", pred, report, case_id="fixed-case-1")
+    c2 = store.create_case("retry.png", pred, report, case_id="fixed-case-1")
+    assert c1["case_id"] == c2["case_id"] == "fixed-case-1"
+    full = store.get_case("fixed-case-1")
+    assert len(full["audit_logs"]) == 1
+
+
+def test_inmemory_broker_evicts_old_tasks() -> None:
+    import asyncio
+    from service.task_queue import InMemoryTaskBroker
+
+    async def _run() -> None:
+        broker = InMemoryTaskBroker(max_retained_tasks=5)
+        await broker.start()
+        for i in range(12):
+            await broker.enqueue(f"t-{i}", f"c-{i}", f"f-{i}.png", None)
+        assert len(broker._tasks) <= 5
+        assert len(broker._events) <= 5
+        assert len(broker._conds) <= 5
+        assert await broker.get_task("t-0") is None
+        assert await broker.get_task("t-11") is not None
+        await broker.close()
+
+    asyncio.run(_run())
+
+
+def test_case_chat_sse_stream_rule_fallback_and_vlm(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(app_module, "DRUPipeline", _FakePipeline)
+    monkeypatch.setenv("DRU_REVIEW_DB_PATH", str(tmp_path / "chat.db"))
+    monkeypatch.setenv("DRU_MEDIA_DIR", str(tmp_path / "media"))
+    for k in ("VLM_API_BASE", "VLM_API_KEY", "VLM_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+
+    png = _make_png_bytes()
+    with TestClient(app_module.app) as c:
+        app_module._pipeline.low_confidence_mode = True
+        r_rep = c.post("/predict/report", files={"file": ("chat.png", png, "image/png")})
+        case_id = r_rep.json()["case_id"]
+
+        with c.stream(
+            "POST",
+            f"/reviews/{case_id}/chat/stream",
+            json={"message": "为什么触发复核告警？", "history": []},
+        ) as resp:
+            assert resp.status_code == 200
+            raw = "".join(resp.iter_text())
+
+        events = _parse_sse_events(raw)
+        assert events[0]["_sse_event"] == "meta"
+        assert events[0]["source"] == "rule_fallback"
+        deltas = [e["content"] for e in events if e["_sse_event"] == "delta"]
+        assert len(deltas) > 1
+        assert "0.85" in "".join(deltas) or "置信度" in "".join(deltas)
+        assert events[-1]["_sse_event"] == "done"
+
+        # Empty message rejected with 400
+        bad = c.post(f"/reviews/{case_id}/chat/stream", json={"message": "   "})
+        assert bad.status_code == 400
+
+
+def test_manual_roi_reevaluate_updates_case_and_audit(client: TestClient) -> None:
+    png = _make_png_bytes(120, 120)
+    r_enq = client.post("/tasks/analyze", files={"file": ("reeval.png", png, "image/png")})
+    assert r_enq.status_code == 202
+    case_id = r_enq.json()["case_id"]
+    with client.stream("GET", f"/tasks/{case_id}/events") as sse:
+        _ = "".join(sse.iter_text())
+
+    before = client.get(f"/reviews/{case_id}").json()
+    old_roi_url = before["roi_image_url"]
+
+    r_re = client.post(
+        f"/reviews/{case_id}/reevaluate",
+        json={"bbox": [15, 20, 95, 100], "reviewer": "dr_wang"},
+    )
+    assert r_re.status_code == 200
+    after = r_re.json()
+    assert after["bbox"] == [15, 20, 95, 100]
+    assert after["detection_score"] == 1.0
+    assert after["roi_image_url"] != old_roi_url
+    assert client.get(after["roi_image_url"]).status_code == 200
+    assert after["audit_logs"][-1]["actor"] == "dr_wang"
+    assert after["audit_logs"][-1]["comment"] == "Manual ROI re-evaluation"
+
+
+def test_case_chat_vlm_streaming_uses_latest_media_and_fallbacks(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(app_module, "DRUPipeline", _FakePipeline)
+    monkeypatch.setenv("DRU_REVIEW_DB_PATH", str(tmp_path / "vlm_chat.db"))
+    monkeypatch.setenv("DRU_MEDIA_DIR", str(tmp_path / "media"))
+    monkeypatch.setenv("VLM_API_BASE", "https://mock-vlm.local/v1")
+    monkeypatch.setenv("VLM_API_KEY", "sk-test")
+    monkeypatch.setenv("VLM_MODEL", "qwen-vl-max")
+
+    # Mock synchronous VLM report generation during task/reeval
+    class _MockReportResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self):
+            payload = {
+                "findings": {
+                    "radius_finding": "R0.",
+                    "ulna_finding": "U1.",
+                    "segmentation_quality": "Clear.",
+                },
+                "dru_assessment": {
+                    "radius_stage": "R0",
+                    "ulna_stage": "U1",
+                    "maturity_summary": "Summary.",
+                },
+                "confidence_analysis": "Ok.",
+                "clinical_suggestions": ["Review."],
+            }
+            return {"choices": [{"message": {"content": json.dumps(payload)}}]}
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: _MockReportResp())
+
+    captured_payloads = []
+    fail_mode = {"fail": False}
+
+    class _MockAsyncStreamResp:
+        def raise_for_status(self) -> None:
+            if fail_mode["fail"]:
+                raise httpx.ConnectError("mock stream down")
+
+        async def aiter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"VLM"}}]}'
+            yield 'data: {"choices":[{"delta":{"content":"流式回复"}}]}'
+            yield "data: [DONE]"
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def stream(self, method, url, headers=None, json=None):
+            captured_payloads.append(json)
+            return _MockAsyncStreamResp()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(httpx, "AsyncClient", _MockAsyncClient)
+
+    png = _make_png_bytes(120, 120)
+    with TestClient(app_module.app) as c:
+        r_enq = c.post("/tasks/analyze", files={"file": ("vlm_chat.png", png, "image/png")})
+        case_id = r_enq.json()["case_id"]
+        with c.stream("GET", f"/tasks/{case_id}/events") as sse:
+            _ = "".join(sse.iter_text())
+
+        # Re-evaluate with a distinct bbox size (90x90) so versioned roi_{rev}.png differs from original 40x40 roi.png
+        r_re = c.post(
+            f"/reviews/{case_id}/reevaluate",
+            json={"bbox": [10, 10, 100, 100], "reviewer": "dr_lin"},
+        )
+        assert r_re.status_code == 200
+        roi_stem = Path(r_re.json()["roi_image_url"]).name[:-4]
+        expected_roi_bytes = app_module._media_store.load_bytes(case_id, roi_stem)
+        expected_roi_b64 = base64.b64encode(expected_roi_bytes).decode("ascii")
+
+        with c.stream(
+            "POST",
+            f"/reviews/{case_id}/chat/stream",
+            json={"message": "请结合最新ROI说明", "history": []},
+        ) as chat_resp:
+            assert chat_resp.status_code == 200
+            raw = "".join(chat_resp.iter_text())
+
+        events = _parse_sse_events(raw)
+        assert events[0]["_sse_event"] == "meta"
+        assert events[0]["source"] == "vlm"
+        assert "".join(e["content"] for e in events if e["_sse_event"] == "delta") == "VLM流式回复"
+        assert events[-1]["_sse_event"] == "done"
+
+        # Verify VLM received the latest versioned ROI image, not the stale one
+        user_msg_content = captured_payloads[-1]["messages"][-1]["content"]
+        img_urls = [part["image_url"]["url"] for part in user_msg_content if part.get("type") == "image_url"]
+        assert f"data:image/png;base64,{expected_roi_b64}" == img_urls[0]
+
+        # When VLM stream fails before first token, gracefully fallback to rule_fallback
+        fail_mode["fail"] = True
+        with c.stream(
+            "POST",
+            f"/reviews/{case_id}/chat/stream",
+            json={"message": "为什么触发复核告警？", "history": []},
+        ) as fb_resp:
+            assert fb_resp.status_code == 200
+            fb_raw = "".join(fb_resp.iter_text())
+        fb_events = _parse_sse_events(fb_raw)
+        assert any(e["_sse_event"] == "meta" and e["source"] == "rule_fallback" for e in fb_events)
+        assert fb_events[-1]["_sse_event"] == "done"
+
+
+def test_gateway_mode_manual_roi_reevaluate_async_202_and_worker_consumes(monkeypatch, tmp_path) -> None:
+    import asyncio
+    from service.config import PipelineConfig
+    from service.worker import AsyncAnalysisWorker
+
+    monkeypatch.setenv("DRU_LOAD_MODELS", "false")
+    monkeypatch.setenv("DRU_WORKER_MODE", "external")
+    monkeypatch.setenv("DRU_QUEUE_BACKEND", "memory")
+    monkeypatch.setenv("DRU_REVIEW_DB_PATH", str(tmp_path / "gw_reeval.db"))
+    monkeypatch.setenv("DRU_MEDIA_DIR", str(tmp_path / "media"))
+    for k in ("VLM_API_BASE", "VLM_API_KEY", "VLM_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+
+    png = _make_png_bytes(120, 120)
+    with TestClient(app_module.app) as c:
+        case_id = "gw-case-001"
+        orig_url = app_module._media_store.save_png(case_id, "original", png)
+        old_roi_url = app_module._media_store.save_png(case_id, "roi", _make_png_bytes(40, 40))
+        fake_pipe = _FakePipeline(PipelineConfig.from_env())
+        init_pred = fake_pipe.predict(Image.open(io.BytesIO(png)), return_visuals=True)
+        init_rep = app_module._reporter.generate(init_pred)
+        app_module._review_store.create_case(
+            "gw_wrist.png",
+            init_pred,
+            init_rep,
+            case_id=case_id,
+            roi_image_url=old_roi_url,
+            original_image_url=orig_url,
+        )
+
+        r_async = c.post(
+            f"/reviews/{case_id}/reevaluate",
+            json={"bbox": [12, 18, 92, 98], "reviewer": "dr_chen"},
+        )
+        assert r_async.status_code == 202
+        body = r_async.json()
+        assert body["async"] is True
+        task_id = body["task_id"]
+
+        async def _consume_once() -> None:
+            worker = AsyncAnalysisWorker(
+                broker=app_module._task_broker,
+                pipeline=fake_pipe,
+                media_store=app_module._media_store,
+                reporter=app_module._reporter,
+                review_store=app_module._review_store,
+            )
+            msg = await app_module._task_broker.consume("test-worker", block_ms=50)
+            assert msg is not None
+            assert msg.is_reeval is True
+            assert msg.manual_bbox == [12, 18, 92, 98]
+            await worker._process_message(msg)
+
+        asyncio.run(_consume_once())
+
+        with c.stream("GET", f"/tasks/{task_id}/events") as sse:
+            events = _parse_sse_events("".join(sse.iter_text()))
+        assert events[-1]["stage"] == "COMPLETED"
+
+        updated = c.get(f"/reviews/{case_id}").json()
+        assert updated["bbox"] == [12, 18, 92, 98]
+        assert updated["roi_image_url"] != old_roi_url
+        assert updated["audit_logs"][-1]["actor"] == "dr_chen"
+        assert updated["audit_logs"][-1]["comment"] == "Manual ROI re-evaluation"

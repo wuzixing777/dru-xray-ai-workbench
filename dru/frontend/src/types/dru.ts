@@ -121,6 +121,25 @@ export interface AnalyzeEnqueueResponse {
   result_url: string
 }
 
+export interface QueueStats {
+  backend: string
+  stream_length?: number
+  dlq_length?: number
+  tracked_tasks?: number
+}
+
+export interface DynamicBatchingStats {
+  enabled: boolean
+  max_batch_size?: number
+  max_wait_ms?: number
+  max_queue_size?: number
+  current_queue_depth?: number
+  total_requests?: number
+  total_batches?: number
+  avg_batch_size?: number
+  rejected_count?: number
+}
+
 export interface HealthInfo {
   status: string
   models_loaded: boolean
@@ -131,4 +150,14 @@ export interface HealthInfo {
   queue_backend: string
   worker_mode: string
   vlm_configured: boolean
+  max_concurrency?: number
+  queue_stats?: QueueStats
+  dynamic_batching?: DynamicBatchingStats
+}
+
+export interface ChatTurn {
+  role: 'user' | 'assistant'
+  content: string
+  source?: 'vlm' | 'rule_fallback'
+  streaming?: boolean
 }

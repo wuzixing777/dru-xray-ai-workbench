@@ -2,12 +2,15 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from fastapi.concurrency import run_in_threadpool
 from PIL import Image
 
-from .pipeline import DRUPipeline, DRUPrediction
+from .schemas import DRUPrediction
+
+if TYPE_CHECKING:
+    from .pipeline import DRUPipeline
 
 logger = logging.getLogger("dru.batcher")
 
@@ -29,7 +32,7 @@ class DynamicMicroBatcher:
 
     def __init__(
         self,
-        pipeline: DRUPipeline,
+        pipeline: "DRUPipeline",
         semaphore: asyncio.Semaphore,
         max_batch_size: int = 4,
         max_wait_ms: int = 20,

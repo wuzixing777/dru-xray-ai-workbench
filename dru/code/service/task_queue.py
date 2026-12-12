@@ -47,6 +47,9 @@ class TaskMessage:
     case_id: str
     filename: str
     attempt: int = 1
+    manual_bbox: Optional[List[int]] = None
+    actor: Optional[str] = None
+    is_reeval: bool = False
 
 
 @dataclass
@@ -83,6 +86,9 @@ class TaskBroker(ABC):
         case_id: str,
         filename: str,
         original_image_url: Optional[str],
+        manual_bbox: Optional[List[int]] = None,
+        actor: Optional[str] = None,
+        is_reeval: bool = False,
     ) -> Dict[str, Any]:
         """Persist initial task state and enqueue it for worker processing."""
 
@@ -141,7 +147,8 @@ class InMemoryTaskBroker(TaskBroker):
 
     backend_name = "memory"
 
-    def __init__(self) -> None:
+    def __init__(self, max_retained_tasks: int = 200) -> None:
+        self._max_retained_tasks = max(1, int(max_retained_tasks))
         self._queue: Optional[asyncio.Queue[TaskMessage]] = None
         self._tasks: Dict[str, Dict[str, Any]] = {}
         self._task_order: List[str] = []
@@ -172,6 +179,9 @@ class InMemoryTaskBroker(TaskBroker):
         case_id: str,
         filename: str,
         original_image_url: Optional[str],
+        manual_bbox: Optional[List[int]] = None,
+        actor: Optional[str] = None,
+        is_reeval: bool = False,
     ) -> Dict[str, Any]:
         if self._queue is None:
             await self.start()
@@ -195,8 +205,14 @@ class InMemoryTaskBroker(TaskBroker):
         }
         self._tasks[task_id] = snapshot
         self._task_order.insert(0, task_id)
-        if len(self._task_order) > 200:
-            self._task_order = self._task_order[:200]
+        while len(self._task_order) > self._max_retained_tasks:
+            evicted_id = self._task_order.pop()
+            self._tasks.pop(evicted_id, None)
+            self._events.pop(evicted_id, None)
+            evicted_cond = self._conds.pop(evicted_id, None)
+            if evicted_cond is not None:
+                async with evicted_cond:
+                    evicted_cond.notify_all()
         self._events[task_id] = []
         self._get_cond(task_id)
 
@@ -214,6 +230,9 @@ class InMemoryTaskBroker(TaskBroker):
                 case_id=case_id,
                 filename=filename,
                 attempt=1,
+                manual_bbox=list(manual_bbox) if manual_bbox is not None else None,
+                actor=actor,
+                is_reeval=is_reeval,
             )
         )
         return dict(self._tasks[task_id])
@@ -256,6 +275,9 @@ class InMemoryTaskBroker(TaskBroker):
                     case_id=msg.case_id,
                     filename=msg.filename,
                     attempt=next_attempt,
+                    manual_bbox=list(msg.manual_bbox) if msg.manual_bbox is not None else None,
+                    actor=msg.actor,
+                    is_reeval=msg.is_reeval,
                 )
             )
             return True
@@ -439,6 +461,9 @@ class RedisStreamBroker(TaskBroker):
         case_id: str,
         filename: str,
         original_image_url: Optional[str],
+        manual_bbox: Optional[List[int]] = None,
+        actor: Optional[str] = None,
+        is_reeval: bool = False,
     ) -> Dict[str, Any]:
         assert self._redis is not None
         now = _utc_now_iso()
@@ -476,6 +501,9 @@ class RedisStreamBroker(TaskBroker):
                 "case_id": case_id,
                 "filename": filename,
                 "attempt": "1",
+                "manual_bbox_json": json.dumps(manual_bbox) if manual_bbox is not None else "",
+                "actor": actor or "",
+                "is_reeval": "1" if is_reeval else "0",
             },
         )
         snap = await self.get_task(task_id)
@@ -501,12 +529,16 @@ class RedisStreamBroker(TaskBroker):
                 entries = claimed[1] if isinstance(claimed, (list, tuple)) and len(claimed) > 1 else []
                 if entries:
                     stream_id, fields = entries[0]
+                    raw_bbox = fields.get("manual_bbox_json") or ""
                     return TaskMessage(
                         stream_id=str(stream_id),
                         task_id=str(fields["task_id"]),
                         case_id=str(fields["case_id"]),
                         filename=str(fields.get("filename", "upload")),
                         attempt=int(fields.get("attempt", 1)),
+                        manual_bbox=json.loads(raw_bbox) if raw_bbox else None,
+                        actor=str(fields.get("actor") or "") or None,
+                        is_reeval=str(fields.get("is_reeval", "0")) == "1",
                     )
             except Exception as exc:
                 logger.debug("XAUTOCLAIM skipped: %s", exc)
@@ -524,12 +556,16 @@ class RedisStreamBroker(TaskBroker):
         if not entries:
             return None
         stream_id, fields = entries[0]
+        raw_bbox = fields.get("manual_bbox_json") or ""
         return TaskMessage(
             stream_id=str(stream_id),
             task_id=str(fields["task_id"]),
             case_id=str(fields["case_id"]),
             filename=str(fields.get("filename", "upload")),
             attempt=int(fields.get("attempt", 1)),
+            manual_bbox=json.loads(raw_bbox) if raw_bbox else None,
+            actor=str(fields.get("actor") or "") or None,
+            is_reeval=str(fields.get("is_reeval", "0")) == "1",
         )
 
     async def ack(self, stream_id: str) -> None:
@@ -559,6 +595,9 @@ class RedisStreamBroker(TaskBroker):
                     "case_id": msg.case_id,
                     "filename": msg.filename,
                     "attempt": str(next_attempt),
+                    "manual_bbox_json": json.dumps(msg.manual_bbox) if msg.manual_bbox is not None else "",
+                    "actor": msg.actor or "",
+                    "is_reeval": "1" if msg.is_reeval else "0",
                 },
             )
             await self.ack(msg.stream_id)

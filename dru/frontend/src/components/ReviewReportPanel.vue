@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useCaseChat } from '../composables/useCaseChat'
 import type { ReviewCase } from '../types/dru'
 
 const props = defineProps<{
@@ -29,9 +30,27 @@ const finalRadius = ref<number>(0)
 const finalUlna = ref<number>(0)
 const comment = ref('')
 
+const {
+  messages: chatMessages,
+  isStreaming: chatStreaming,
+  chatSource,
+  chatError,
+  sendMessage: sendChatMessage,
+  stopGenerating: stopChatGenerating,
+  resetChat,
+} = useCaseChat()
+
+const chatInput = ref('')
+const QUICK_PROMPTS = [
+  '解释复核告警原因',
+  '生成家长通俗解读',
+  '尺桡骨纠偏要点',
+]
+
 watch(
   () => props.activeCase?.case_id,
   () => {
+    resetChat()
     if (!props.activeCase) return
     finalRadius.value = props.activeCase.ai_radius_label >= 0 ? props.activeCase.ai_radius_label : 0
     finalUlna.value = props.activeCase.ai_ulna_label >= 0 ? props.activeCase.ai_ulna_label : 0
@@ -39,6 +58,20 @@ watch(
     comment.value = ''
   },
 )
+
+onBeforeUnmount(() => {
+  resetChat()
+})
+
+function handleSendChat(preset?: string) {
+  if (!props.activeCase) return
+  const text = preset ?? chatInput.value
+  if (!text.trim()) return
+  if (!preset) {
+    chatInput.value = ''
+  }
+  void sendChatMessage(props.activeCase.case_id, text)
+}
 
 const rConf = computed(() =>
   props.activeCase ? Math.max(...props.activeCase.ai_radius_probs) : 0,
@@ -238,6 +271,65 @@ function handleSubmitDecision() {
           <div v-if="activeCase.review_comment" class="terminal-comment">
             备注：{{ activeCase.review_comment }}
           </div>
+        </div>
+      </div>
+
+      <div class="chat-box">
+        <div class="report-head">
+          <span>AI 影像审阅助手（SSE 流式）</span>
+          <span v-if="chatSource" class="source-pill">
+            {{ chatSource === 'vlm' ? 'VLM' : 'Rule Fallback' }}
+          </span>
+        </div>
+        <div class="quick-prompts">
+          <button
+            v-for="qp in QUICK_PROMPTS"
+            :key="qp"
+            class="tool-btn btn-xs"
+            :disabled="chatStreaming"
+            @click="handleSendChat(qp)"
+          >
+            {{ qp }}
+          </button>
+        </div>
+        <div v-if="chatMessages.length > 0" class="chat-messages">
+          <div
+            v-for="(msg, idx) in chatMessages"
+            :key="idx"
+            class="chat-bubble"
+            :class="`chat-${msg.role}`"
+          >
+            <div class="chat-role">
+              {{ msg.role === 'user' ? '医师' : 'AI 助手' }}
+              <span v-if="msg.streaming" class="streaming-tag">输出中...</span>
+            </div>
+            <div class="chat-text">{{ msg.content || '...' }}</div>
+          </div>
+        </div>
+        <div v-if="chatError" class="chat-error">{{ chatError }}</div>
+        <div class="inline-row">
+          <input
+            v-model="chatInput"
+            class="text-input"
+            placeholder="针对当前病例提问..."
+            :disabled="chatStreaming"
+            @keydown.enter.prevent="handleSendChat()"
+          />
+          <button
+            v-if="chatStreaming"
+            class="btn-stop"
+            @click="stopChatGenerating"
+          >
+            停止生成
+          </button>
+          <button
+            v-else
+            class="btn-primary"
+            :disabled="!chatInput.trim()"
+            @click="handleSendChat()"
+          >
+            发送
+          </button>
         </div>
       </div>
 

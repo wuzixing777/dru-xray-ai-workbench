@@ -4,17 +4,20 @@ import logging
 import os
 import signal
 import socket
-from typing import Any, Dict, Optional
+import uuid
+from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from fastapi.concurrency import run_in_threadpool
 from PIL import Image
 
 from .config import PipelineConfig
 from .media_store import MediaStore, b64_to_png_bytes, create_media_store
-from .pipeline import DRUPipeline
 from .review_store import ReviewStore
 from .task_queue import TaskBroker, TaskMessage, TaskStatus, create_task_broker
 from .vlm_reporter import DRUReportGenerator
+
+if TYPE_CHECKING:
+    from .pipeline import DRUPipeline
 
 logging.basicConfig(
     level=logging.INFO,
@@ -35,7 +38,7 @@ class AsyncAnalysisWorker:
     def __init__(
         self,
         broker: TaskBroker,
-        pipeline: DRUPipeline,
+        pipeline: "DRUPipeline",
         media_store: MediaStore,
         reporter: DRUReportGenerator,
         review_store: ReviewStore,
@@ -169,24 +172,72 @@ class AsyncAnalysisWorker:
             img.load()
 
             async with self.semaphore:
-                pred, artifacts = await run_in_threadpool(
-                    self._run_cv_staged, img, loop, msg.task_id
-                )
+                if msg.is_reeval and msg.manual_bbox:
+                    img_w, img_h = img.size
+                    x1, y1, x2, y2 = msg.manual_bbox
+                    await self.broker.publish_event(
+                        msg.task_id,
+                        TaskStatus.DETECTING.value,
+                        "Stage 1/4: 使用手动微调 ROI 框进行局部重评",
+                        payload={
+                            "bbox": msg.manual_bbox,
+                            "detection_score": 1.0,
+                            "image_size": [img_w, img_h],
+                            "roi_size": [max(1, x2 - x1), max(1, y2 - y1)],
+                            "detection_ms": 0.0,
+                        },
+                    )
+                    pred, artifacts = await run_in_threadpool(
+                        self.pipeline.predict_from_bbox, img, msg.manual_bbox
+                    )
+                    contours = artifacts.get("contours") or {"ulna": [], "radius": []}
+                    await self.broker.publish_event(
+                        msg.task_id,
+                        TaskStatus.SEGMENTING.value,
+                        _STAGE_MESSAGES[TaskStatus.SEGMENTING.value],
+                        payload={
+                            "ulna_has_mask": pred.ulna_label != -1,
+                            "radius_has_mask": pred.radius_label != -1,
+                            "contours": contours,
+                            "segmentation_ms": pred.timings_ms.get("segmentation", 0.0),
+                        },
+                    )
+                    await self.broker.publish_event(
+                        msg.task_id,
+                        TaskStatus.CLASSIFYING.value,
+                        _STAGE_MESSAGES[TaskStatus.CLASSIFYING.value],
+                        payload={
+                            "radius_label": pred.radius_label,
+                            "radius_probs": pred.radius_probs,
+                            "ulna_label": pred.ulna_label,
+                            "ulna_probs": pred.ulna_probs,
+                            "needs_review": pred.needs_review,
+                            "warnings": pred.warnings,
+                            "classification_ms": pred.timings_ms.get("classification", 0.0),
+                        },
+                    )
+                else:
+                    pred, artifacts = await run_in_threadpool(
+                        self._run_cv_staged, img, loop, msg.task_id
+                    )
 
             def _save_optional(name: str, data: Optional[bytes]) -> Optional[str]:
                 if not data:
                     return None
                 return self.media_store.save_png(msg.case_id, name, data)
 
-            roi_url = await run_in_threadpool(_save_optional, "roi", artifacts.get("roi_png"))
+            rev_suffix = f"_{uuid.uuid4().hex[:8]}" if msg.is_reeval else ""
+            roi_url = await run_in_threadpool(
+                _save_optional, f"roi{rev_suffix}", artifacts.get("roi_png")
+            )
             ulna_mask_url = await run_in_threadpool(
-                _save_optional, "ulna_mask", artifacts.get("ulna_mask_png")
+                _save_optional, f"ulna_mask{rev_suffix}", artifacts.get("ulna_mask_png")
             )
             radius_mask_url = await run_in_threadpool(
-                _save_optional, "radius_mask", artifacts.get("radius_mask_png")
+                _save_optional, f"radius_mask{rev_suffix}", artifacts.get("radius_mask_png")
             )
             overlay_url = await run_in_threadpool(
-                _save_optional, "overlay", artifacts.get("overlay_png")
+                _save_optional, f"overlay{rev_suffix}", artifacts.get("overlay_png")
             )
 
             snap = await self.broker.get_task(msg.task_id)
@@ -205,20 +256,36 @@ class AsyncAnalysisWorker:
                 self.reporter.generate, pred, vlm_roi, vlm_overlay
             )
 
-            case = await run_in_threadpool(
-                self.review_store.create_case,
-                msg.filename,
-                pred,
-                report,
-                case_id=msg.case_id,
-                roi_image_url=roi_url,
-                overlay_image_url=overlay_url,
-                original_image_url=original_url,
-                ulna_mask_url=ulna_mask_url,
-                radius_mask_url=radius_mask_url,
-                contours=artifacts.get("contours"),
-                image_meta=artifacts.get("image_meta"),
-            )
+            if msg.is_reeval and msg.manual_bbox:
+                case = await run_in_threadpool(
+                    self.review_store.update_case_reeval,
+                    msg.case_id,
+                    pred,
+                    report,
+                    roi_url,
+                    overlay_url,
+                    ulna_mask_url,
+                    radius_mask_url,
+                    artifacts.get("contours"),
+                    artifacts.get("image_meta"),
+                    msg.actor or "reviewer",
+                    msg.manual_bbox,
+                )
+            else:
+                case = await run_in_threadpool(
+                    self.review_store.create_case,
+                    msg.filename,
+                    pred,
+                    report,
+                    case_id=msg.case_id,
+                    roi_image_url=roi_url,
+                    overlay_image_url=overlay_url,
+                    original_image_url=original_url,
+                    ulna_mask_url=ulna_mask_url,
+                    radius_mask_url=radius_mask_url,
+                    contours=artifacts.get("contours"),
+                    image_meta=artifacts.get("image_meta"),
+                )
 
             result_payload = {
                 "task_id": msg.task_id,
@@ -258,6 +325,8 @@ class AsyncAnalysisWorker:
 
 
 async def run_standalone_worker() -> None:
+    from .pipeline import DRUPipeline
+
     cfg = PipelineConfig.from_env()
     backend = os.getenv("DRU_BACKEND", "pytorch").lower()
     pipeline = DRUPipeline(config=cfg, backend=backend, precision=cfg.precision)  # type: ignore[arg-type]

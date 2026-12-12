@@ -6,13 +6,14 @@ const props = defineProps<{
   tasks: TaskSnapshot[]
   reviews: ReviewCase[]
   selectedCaseId: string | null
+  selectedTaskId?: string | null
   activeTab: 'queue' | 'reviews'
   reviewFilter: string
   uploading: boolean
 }>()
 
 const emit = defineEmits<{
-  (e: 'upload', file: File): void
+  (e: 'upload-files', files: File[]): void
   (e: 'select-task', task: TaskSnapshot): void
   (e: 'select-review', item: ReviewCase): void
   (e: 'update:activeTab', tab: 'queue' | 'reviews'): void
@@ -43,18 +44,18 @@ const STAGE_ORDER: Record<string, number> = {
 
 function handleFileChange(ev: Event) {
   const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (file) {
-    emit('upload', file)
+  const files = input.files ? Array.from(input.files) : []
+  if (files.length > 0) {
+    emit('upload-files', files)
     input.value = ''
   }
 }
 
 function handleDrop(ev: DragEvent) {
   dragOver.value = false
-  const file = ev.dataTransfer?.files?.[0]
-  if (file) {
-    emit('upload', file)
+  const files = ev.dataTransfer?.files ? Array.from(ev.dataTransfer.files) : []
+  if (files.length > 0) {
+    emit('upload-files', files)
   }
 }
 
@@ -108,13 +109,14 @@ function statusBadgeClass(status: string): string {
       <input
         ref="fileInputRef"
         type="file"
+        multiple
         accept="image/png,image/jpeg,image/bmp,image/tiff"
         style="display: none"
         @change="handleFileChange"
       />
       <div class="upload-icon">+</div>
-      <div class="upload-title">{{ uploading ? '正在上传入队...' : '上传腕部 X 光片' }}</div>
-      <div class="upload-sub">拖拽或点击选择 PNG / JPG / BMP / TIFF</div>
+      <div class="upload-title">{{ uploading ? '正在批量入队...' : '上传腕部 X 光片（支持多图）' }}</div>
+      <div class="upload-sub">拖拽或点击选择多张 PNG / JPG / BMP / TIFF</div>
     </div>
 
     <div class="tab-bar">
@@ -142,7 +144,7 @@ function statusBadgeClass(status: string): string {
         v-for="task in tasks"
         :key="task.task_id"
         class="list-card"
-        :class="{ selected: selectedCaseId === task.case_id }"
+        :class="{ selected: selectedTaskId === task.task_id || selectedCaseId === task.case_id }"
         @click="emit('select-task', task)"
       >
         <div class="card-top">

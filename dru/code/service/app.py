@@ -1,21 +1,23 @@
 import asyncio
+import base64
 import io
 import json
 import logging
 import mimetypes
 import os
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from PIL import Image, UnidentifiedImageError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .batcher import DynamicMicroBatcher, QueueFullError
 from .config import PipelineConfig
@@ -25,15 +27,23 @@ from .media_store import (
     b64_to_png_bytes,
     create_media_store,
 )
-from .pipeline import DRUPipeline, DRUPrediction
 from .review_store import (
     CaseNotFoundError,
     InvalidStateTransitionError,
     ReviewStore,
 )
+from .schemas import DRUPrediction
 from .task_queue import TaskBroker, create_task_broker
 from .vlm_reporter import DRUReportGenerator, StructuredClinicalReport
 from .worker import AsyncAnalysisWorker
+
+if TYPE_CHECKING:
+    from .pipeline import DRUPipeline as DRUPipelineType
+
+try:
+    from .pipeline import DRUPipeline
+except ImportError:
+    DRUPipeline = None  # type: ignore[assignment]
 
 logging.basicConfig(
     level=logging.INFO,
@@ -45,7 +55,7 @@ ALLOWED_MIME_TYPES = {"image/jpeg", "image/png", "image/bmp", "image/tiff"}
 _CHUNK_SIZE_BYTES = 1024 * 1024
 
 _cfg: Optional[PipelineConfig] = None
-_pipeline: Optional[DRUPipeline] = None
+_pipeline: Optional["DRUPipelineType"] = None
 _semaphore: Optional[asyncio.Semaphore] = None
 _batcher: Optional[DynamicMicroBatcher] = None
 _media_store: Optional[MediaStore] = None
@@ -100,6 +110,21 @@ class DecisionRequest(BaseModel):
     final_ulna_label: Optional[int] = None
 
 
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class CaseChatRequest(BaseModel):
+    message: str
+    history: List[ChatTurn] = Field(default_factory=list)
+
+
+class ReevaluateRequest(BaseModel):
+    bbox: List[int]
+    reviewer: str = "reviewer"
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global _cfg, _pipeline, _semaphore, _batcher, _media_store, _reporter, _review_store
@@ -120,6 +145,10 @@ async def lifespan(app: FastAPI):
     await _task_broker.start()
 
     if cfg.load_models:
+        if DRUPipeline is None:
+            raise RuntimeError(
+                "DRUPipeline is unavailable in gateway-only environment; set DRU_LOAD_MODELS=false"
+            )
         _pipeline = DRUPipeline(config=cfg, backend=backend, precision=cfg.precision)  # type: ignore[arg-type]
         if cfg.dynamic_batching:
             _batcher = DynamicMicroBatcher(
@@ -260,6 +289,21 @@ def _require_broker() -> TaskBroker:
     if _task_broker is None:
         raise HTTPException(status_code=503, detail="Task broker not initialized")
     return _task_broker
+
+
+_SAFE_MEDIA_STEM_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _extract_media_name_from_url(url: Optional[str], fallback: str) -> str:
+    """Extract media artifact stem (e.g. 'roi_a1b2c3d4') from a local or S3 URL."""
+    if not url:
+        return fallback
+    clean = url.split("?", 1)[0].rstrip("/")
+    name = Path(clean).name
+    stem = name[:-4] if name.lower().endswith(".png") else name
+    if _SAFE_MEDIA_STEM_RE.match(stem):
+        return stem
+    return fallback
 
 
 @app.get("/health")
@@ -566,6 +610,191 @@ async def submit_review_decision(case_id: str, req: DecisionRequest) -> Dict[str
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/reviews/{case_id}/chat/stream")
+async def stream_review_case_chat(
+    case_id: str,
+    req: CaseChatRequest,
+    request: Request,
+) -> StreamingResponse:
+    store = _require_review_ready()
+    if _reporter is None:
+        raise HTTPException(status_code=503, detail="Reporter not initialized")
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="Chat message cannot be empty")
+    try:
+        case = await run_in_threadpool(store.get_case, case_id)
+    except CaseNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    roi_b64: Optional[str] = None
+    overlay_b64: Optional[str] = None
+    if _reporter.is_vlm_configured and _media_store is not None:
+        roi_name = _extract_media_name_from_url(case.get("roi_image_url"), "roi")
+        overlay_name = _extract_media_name_from_url(case.get("overlay_image_url"), "overlay")
+        for candidates, target in (([roi_name, "roi"], "roi"), ([overlay_name, "overlay"], "overlay")):
+            for cand in dict.fromkeys(candidates):
+                try:
+                    raw = await run_in_threadpool(_media_store.load_bytes, case_id, cand)
+                    encoded = base64.b64encode(raw).decode("ascii")
+                    if target == "roi":
+                        roi_b64 = encoded
+                    else:
+                        overlay_b64 = encoded
+                    break
+                except Exception:
+                    continue
+
+    history_dicts = [{"role": t.role, "content": t.content} for t in req.history]
+    stream_iter = _reporter.stream_case_chat(
+        case=case,
+        message=req.message.strip(),
+        history=history_dicts,
+        roi_crop_b64=roi_b64,
+        mask_overlay_b64=overlay_b64,
+    )
+
+    async def _chat_event_generator():
+        try:
+            async for item in stream_iter:
+                if await request.is_disconnected():
+                    logger.info("Client disconnected during case chat stream (case_id=%s); aborting", case_id)
+                    break
+                ev_name = item["event"]
+                payload = json.dumps(item["data"], ensure_ascii=False)
+                yield f"event: {ev_name}\ndata: {payload}\n\n"
+        finally:
+            aclose = getattr(stream_iter, "aclose", None)
+            if callable(aclose):
+                await aclose()
+
+    return StreamingResponse(
+        _chat_event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.post("/reviews/{case_id}/reevaluate")
+async def reevaluate_review_case(
+    case_id: str,
+    req: ReevaluateRequest,
+) -> Any:
+    store = _require_review_ready()
+    if _media_store is None or _cfg is None:
+        raise HTTPException(status_code=503, detail="Service dependencies not initialized")
+    if len(req.bbox) != 4 or req.bbox[2] <= req.bbox[0] or req.bbox[3] <= req.bbox[1]:
+        raise HTTPException(
+            status_code=400,
+            detail="bbox must be [xmin, ymin, xmax, ymax] with xmax > xmin and ymax > ymin",
+        )
+    try:
+        case = await run_in_threadpool(store.get_case, case_id)
+    except CaseNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    try:
+        raw_bytes = await run_in_threadpool(_media_store.load_bytes, case_id, "original")
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Original X-ray image unavailable for case '{case_id}': {exc}",
+        ) from exc
+
+    actor = req.reviewer.strip() or "reviewer"
+
+    # Gateway mode (DRU_LOAD_MODELS=false): dispatch manual ROI re-evaluation to Redis/async worker
+    if _pipeline is None:
+        broker = _require_broker()
+        task_id = str(uuid.uuid4())
+        await broker.enqueue(
+            task_id=task_id,
+            case_id=case_id,
+            filename=case["filename"],
+            original_image_url=case.get("original_image_url"),
+            manual_bbox=req.bbox,
+            actor=actor,
+            is_reeval=True,
+        )
+        return JSONResponse(
+            status_code=202,
+            content={
+                "async": True,
+                "task_id": task_id,
+                "case_id": case_id,
+                "filename": case["filename"],
+                "status": "QUEUED",
+                "original_image_url": case.get("original_image_url"),
+                "events_url": f"/tasks/{task_id}/events",
+                "result_url": f"/tasks/{task_id}",
+            },
+        )
+
+    if _reporter is None or _semaphore is None:
+        raise HTTPException(status_code=503, detail="Service dependencies not initialized")
+
+    try:
+        img = Image.open(io.BytesIO(raw_bytes))
+        img.load()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Original X-ray image unavailable for case '{case_id}': {exc}",
+        ) from exc
+
+    try:
+        async with _semaphore:
+            pred, artifacts = await asyncio.wait_for(
+                run_in_threadpool(_pipeline.predict_from_bbox, img, req.bbox),
+                timeout=_cfg.inference_timeout_s,
+            )
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="ROI re-evaluation timed out") from exc
+
+    rev = uuid.uuid4().hex[:8]
+
+    def _save_optional(name: str, data: Optional[bytes]) -> Optional[str]:
+        if not data:
+            return None
+        return _media_store.save_png(case_id, name, data)
+
+    roi_url = await run_in_threadpool(_save_optional, f"roi_{rev}", artifacts.get("roi_png"))
+    ulna_mask_url = await run_in_threadpool(
+        _save_optional, f"ulna_mask_{rev}", artifacts.get("ulna_mask_png")
+    )
+    radius_mask_url = await run_in_threadpool(
+        _save_optional, f"radius_mask_{rev}", artifacts.get("radius_mask_png")
+    )
+    overlay_url = await run_in_threadpool(
+        _save_optional, f"overlay_{rev}", artifacts.get("overlay_png")
+    )
+
+    vlm_roi = pred.roi_crop_b64 if _reporter.is_vlm_configured else None
+    vlm_overlay = pred.mask_overlay_b64 if _reporter.is_vlm_configured else None
+    report = await run_in_threadpool(_reporter.generate, pred, vlm_roi, vlm_overlay)
+
+    try:
+        return await run_in_threadpool(
+            store.update_case_reeval,
+            case_id,
+            pred,
+            report,
+            roi_url,
+            overlay_url,
+            ulna_mask_url,
+            radius_mask_url,
+            artifacts.get("contours"),
+            artifacts.get("image_meta"),
+            actor,
+            req.bbox,
+        )
+    except CaseNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/workbench")

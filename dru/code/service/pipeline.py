@@ -2,7 +2,6 @@ import base64
 import io
 import sys
 import time
-from dataclasses import dataclass, asdict
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Union
 
@@ -15,26 +14,17 @@ from PIL import Image
 from torchvision.transforms import functional as TF
 
 from .config import CODE_DIR, PipelineConfig
+from .schemas import DRUPrediction
 
-
-@dataclass
-class DRUPrediction:
-    """Structured inference result for a single wrist X-ray image."""
-
-    bbox: List[int]
-    detection_score: float
-    radius_label: int
-    radius_probs: List[float]
-    ulna_label: int
-    ulna_probs: List[float]
-    needs_review: bool
-    warnings: List[str]
-    timings_ms: Dict[str, float]
-    roi_crop_b64: Optional[str] = None
-    mask_overlay_b64: Optional[str] = None
-
-    def to_dict(self) -> Dict:
-        return asdict(self)
+__all__ = [
+    "DRUPipeline",
+    "DRUPrediction",
+    "encode_rgb_to_png_bytes",
+    "encode_rgb_to_png_b64",
+    "encode_rgba_mask_png",
+    "extract_svg_contours",
+    "render_mask_overlay",
+]
 
 
 def _patch_legacy_modules(model: torch.nn.Module) -> torch.nn.Module:
@@ -658,6 +648,86 @@ class DRUPipeline:
                 "image_size": [img_w, img_h],
                 "roi_size": [roi_w, roi_h],
                 "bbox": bbox,
+            },
+        }
+        return pred, artifacts
+
+    def predict_from_bbox(
+        self,
+        image: Image.Image,
+        bbox: List[int],
+    ) -> Tuple[DRUPrediction, Dict[str, Any]]:
+        """Run Stage 2 (segmentation) and Stage 3 (classification) using a manually provided ROI bbox."""
+        t0 = time.perf_counter()
+        rgb_img = image.convert("RGB")
+        img_rgb = np.array(rgb_img)
+        img_h, img_w = img_rgb.shape[:2]
+        uald_arr = _prepare_uald_array(rgb_img)
+
+        roi_rgb, clamped_bbox, det_score = _crop_roi_from_box(
+            img_rgb, np.array(bbox, dtype=np.float32), score=1.0
+        )
+        roi_h, roi_w = roi_rgb.shape[:2]
+        roi_png = encode_rgb_to_png_bytes(roi_rgb)
+
+        t_seg0 = time.perf_counter()
+        bone_crops_list, raw_masks_list = self._segment_bones_batch([roi_rgb])
+        bone_crops = bone_crops_list[0]
+        raw_masks = raw_masks_list[0]
+        t_seg = round((time.perf_counter() - t_seg0) * 1000.0, 2)
+
+        ulna_mask = raw_masks["ulna"]
+        radius_mask = raw_masks["radius"]
+        ulna_mask_png = encode_rgba_mask_png(ulna_mask, (66, 135, 245))
+        radius_mask_png = encode_rgba_mask_png(radius_mask, (46, 204, 113))
+        overlay_rgb = render_mask_overlay(roi_rgb, ulna_mask, radius_mask)
+        overlay_png = encode_rgb_to_png_bytes(overlay_rgb)
+        contours = {
+            "ulna": extract_svg_contours(ulna_mask),
+            "radius": extract_svg_contours(radius_mask),
+        }
+
+        t_cls0 = time.perf_counter()
+        r_lbl, r_probs = self._classify_bone_batch(
+            [bone_crops["radius"]], "radius", [uald_arr]
+        )[0]
+        u_lbl, u_probs = self._classify_bone_batch(
+            [bone_crops["ulna"]], "ulna", [uald_arr]
+        )[0]
+        t_cls = round((time.perf_counter() - t_cls0) * 1000.0, 2)
+        needs_review, warnings = self._evaluate_warnings(
+            det_score, r_lbl, r_probs, u_lbl, u_probs
+        )
+
+        total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        pred = DRUPrediction(
+            bbox=clamped_bbox,
+            detection_score=round(det_score, 4),
+            radius_label=r_lbl,
+            radius_probs=r_probs,
+            ulna_label=u_lbl,
+            ulna_probs=u_probs,
+            needs_review=needs_review,
+            warnings=warnings,
+            timings_ms={
+                "detection": 0.0,
+                "segmentation": t_seg,
+                "classification": t_cls,
+                "total": total_ms,
+            },
+            roi_crop_b64=base64.b64encode(roi_png).decode("ascii"),
+            mask_overlay_b64=base64.b64encode(overlay_png).decode("ascii"),
+        )
+        artifacts: Dict[str, Any] = {
+            "roi_png": roi_png,
+            "ulna_mask_png": ulna_mask_png,
+            "radius_mask_png": radius_mask_png,
+            "overlay_png": overlay_png,
+            "contours": contours,
+            "image_meta": {
+                "image_size": [img_w, img_h],
+                "roi_size": [roi_w, roi_h],
+                "bbox": clamped_bbox,
             },
         }
         return pred, artifacts

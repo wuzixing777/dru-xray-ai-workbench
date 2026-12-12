@@ -1,12 +1,13 @@
 import json
 import sqlite3
 import uuid
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Set
+from typing import Any, Dict, Iterator, List, Literal, Optional, Set
 
-from .pipeline import DRUPrediction
+from .schemas import DRUPrediction
 from .vlm_reporter import StructuredClinicalReport
 
 
@@ -60,8 +61,28 @@ class ReviewStore:
         conn.execute("PRAGMA busy_timeout=10000")
         return conn
 
+    @contextmanager
+    def _write_tx(self) -> Iterator[sqlite3.Connection]:
+        """Open an immediate write transaction and always close the SQLite handle."""
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=10000")
+            conn.execute("BEGIN IMMEDIATE")
+            yield conn
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            conn.close()
+
     def _init_schema(self) -> None:
-        with self._connect() as conn:
+        with self._write_tx() as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS review_cases (
@@ -202,7 +223,13 @@ class ReviewStore:
         final_r = None if prediction.needs_review else prediction.radius_label
         final_u = None if prediction.needs_review else prediction.ulna_label
 
-        with self._connect() as conn:
+        with self._write_tx() as conn:
+            existing = conn.execute(
+                "SELECT * FROM review_cases WHERE case_id = ?", (case_id,)
+            ).fetchone()
+            if existing is not None:
+                return self._row_to_dict(existing)
+
             conn.execute(
                 """
                 INSERT INTO review_cases (
@@ -268,7 +295,7 @@ class ReviewStore:
         limit: int = 20,
         offset: int = 0,
     ) -> Dict[str, Any]:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             if status:
                 total = conn.execute(
                     "SELECT COUNT(*) FROM review_cases WHERE status = ?", (status,)
@@ -289,7 +316,7 @@ class ReviewStore:
         }
 
     def get_case(self, case_id: str) -> Dict[str, Any]:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT * FROM review_cases WHERE case_id = ?", (case_id,)
             ).fetchone()
@@ -313,7 +340,7 @@ class ReviewStore:
 
     def claim_case(self, case_id: str, reviewer: str) -> Dict[str, Any]:
         now = _utc_now_iso()
-        with self._connect() as conn:
+        with self._write_tx() as conn:
             row = conn.execute(
                 "SELECT * FROM review_cases WHERE case_id = ?", (case_id,)
             ).fetchone()
@@ -324,14 +351,18 @@ class ReviewStore:
             target = ReviewStatus.IN_REVIEW
             self._validate_transition(current, target, case_id)
 
-            conn.execute(
+            cur = conn.execute(
                 """
                 UPDATE review_cases
                 SET status = ?, reviewer = ?, updated_at = ?
-                WHERE case_id = ?
+                WHERE case_id = ? AND status = ?
                 """,
-                (target.value, reviewer, now, case_id),
+                (target.value, reviewer, now, case_id, current.value),
             )
+            if cur.rowcount != 1:
+                raise InvalidStateTransitionError(
+                    f"Concurrent state conflict claiming case '{case_id}'"
+                )
             conn.execute(
                 """
                 INSERT INTO review_audit_logs (case_id, from_status, to_status, actor, comment, detail_json, created_at)
@@ -358,7 +389,7 @@ class ReviewStore:
         target = action_map[action]
         now = _utc_now_iso()
 
-        with self._connect() as conn:
+        with self._write_tx() as conn:
             row = conn.execute(
                 "SELECT * FROM review_cases WHERE case_id = ?", (case_id,)
             ).fetchone()
@@ -382,15 +413,19 @@ class ReviewStore:
                 out_r = None
                 out_u = None
 
-            conn.execute(
+            cur = conn.execute(
                 """
                 UPDATE review_cases
                 SET status = ?, final_radius_label = ?, final_ulna_label = ?,
                     reviewer = ?, review_comment = ?, updated_at = ?
-                WHERE case_id = ?
+                WHERE case_id = ? AND status = ?
                 """,
-                (target.value, out_r, out_u, reviewer, comment, now, case_id),
+                (target.value, out_r, out_u, reviewer, comment, now, case_id, current.value),
             )
+            if cur.rowcount != 1:
+                raise InvalidStateTransitionError(
+                    f"Concurrent state conflict submitting decision for case '{case_id}'"
+                )
             conn.execute(
                 """
                 INSERT INTO review_audit_logs (case_id, from_status, to_status, actor, comment, detail_json, created_at)
@@ -414,8 +449,106 @@ class ReviewStore:
             )
         return self.get_case(case_id)
 
+    def update_case_reeval(
+        self,
+        case_id: str,
+        prediction: DRUPrediction,
+        report: StructuredClinicalReport,
+        roi_image_url: Optional[str],
+        overlay_image_url: Optional[str],
+        ulna_mask_url: Optional[str],
+        radius_mask_url: Optional[str],
+        contours: Optional[Dict[str, Any]],
+        image_meta: Optional[Dict[str, Any]],
+        actor: str,
+        manual_bbox: List[int],
+    ) -> Dict[str, Any]:
+        now = _utc_now_iso()
+        with self._write_tx() as conn:
+            row = conn.execute(
+                "SELECT * FROM review_cases WHERE case_id = ?", (case_id,)
+            ).fetchone()
+            if row is None:
+                raise CaseNotFoundError(f"Review case '{case_id}' not found")
+
+            current = ReviewStatus(row["status"])
+            if current == ReviewStatus.IN_REVIEW:
+                next_status = ReviewStatus.IN_REVIEW
+            else:
+                next_status = (
+                    ReviewStatus.PENDING_REVIEW
+                    if prediction.needs_review
+                    else ReviewStatus.AUTO_APPROVED
+                )
+            final_r = (
+                prediction.radius_label
+                if next_status == ReviewStatus.AUTO_APPROVED
+                else None
+            )
+            final_u = (
+                prediction.ulna_label
+                if next_status == ReviewStatus.AUTO_APPROVED
+                else None
+            )
+
+            conn.execute(
+                """
+                UPDATE review_cases
+                SET status = ?, needs_review = ?, detection_score = ?, bbox_json = ?,
+                    ai_radius_label = ?, ai_radius_probs_json = ?,
+                    ai_ulna_label = ?, ai_ulna_probs_json = ?,
+                    warnings_json = ?, report_json = ?,
+                    final_radius_label = ?, final_ulna_label = ?,
+                    roi_image_url = ?, overlay_image_url = ?,
+                    ulna_mask_url = ?, radius_mask_url = ?,
+                    contours_json = ?, image_meta_json = ?, updated_at = ?
+                WHERE case_id = ?
+                """,
+                (
+                    next_status.value,
+                    1 if prediction.needs_review else 0,
+                    prediction.detection_score,
+                    json.dumps(prediction.bbox),
+                    prediction.radius_label,
+                    json.dumps(prediction.radius_probs),
+                    prediction.ulna_label,
+                    json.dumps(prediction.ulna_probs),
+                    json.dumps(prediction.warnings, ensure_ascii=False),
+                    report.model_dump_json(),
+                    final_r,
+                    final_u,
+                    roi_image_url,
+                    overlay_image_url,
+                    ulna_mask_url,
+                    radius_mask_url,
+                    json.dumps(contours or {"ulna": [], "radius": []}),
+                    json.dumps(image_meta or {}),
+                    now,
+                    case_id,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO review_audit_logs (case_id, from_status, to_status, actor, comment, detail_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    case_id,
+                    current.value,
+                    next_status.value,
+                    actor,
+                    "Manual ROI re-evaluation",
+                    json.dumps(
+                        {"manual_bbox": manual_bbox, "warnings": prediction.warnings},
+                        ensure_ascii=False,
+                    ),
+                    now,
+                ),
+            )
+        return self.get_case(case_id)
+
     def export_feedback(self) -> List[Dict[str, Any]]:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT * FROM review_cases WHERE status = ? ORDER BY updated_at DESC",
                 (ReviewStatus.CORRECTED.value,),

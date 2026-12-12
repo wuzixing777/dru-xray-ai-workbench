@@ -1,13 +1,14 @@
+import asyncio
 import json
 import logging
 import re
 import time
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, AsyncIterator, Dict, List, Literal, Optional
 
 import httpx
 from pydantic import BaseModel, Field
 
-from .pipeline import DRUPrediction
+from .schemas import DRUPrediction
 
 logger = logging.getLogger("dru.vlm_reporter")
 
@@ -293,3 +294,188 @@ class DRUReportGenerator:
         latency_ms = (time.perf_counter() - t0) * 1000.0
         logger.warning("Falling back to rule-based clinical report due to: %s", last_exc)
         return self._generate_rule_fallback(prediction, latency_ms=latency_ms)
+
+    @staticmethod
+    def _build_rule_chat_reply(case: Dict[str, Any], message: str) -> str:
+        r_lbl = case.get("ai_radius_label", -1)
+        u_lbl = case.get("ai_ulna_label", -1)
+        r_probs = case.get("ai_radius_probs") or [0.0, 0.0]
+        u_probs = case.get("ai_ulna_probs") or [0.0, 0.0]
+        r_conf = max(r_probs) if r_probs else 0.0
+        u_conf = max(u_probs) if u_probs else 0.0
+        det_score = float(case.get("detection_score", 0.0))
+        warnings = case.get("warnings") or []
+        report = case.get("report") or {}
+        maturity = (report.get("dru_assessment") or {}).get("maturity_summary", "暂无成熟度总结")
+        status = case.get("status", "UNKNOWN")
+
+        r_text = "掩码缺失" if r_lbl == -1 else f"R{r_lbl}（置信度 {r_conf:.1%}）"
+        u_text = "掩码缺失" if u_lbl == -1 else f"U{u_lbl}（置信度 {u_conf:.1%}）"
+        q = message.strip()
+
+        if any(k in q for k in ("复核", "告警", "置信度", "原因", "为什么")):
+            warn_str = "；".join(warnings) if warnings else "未触发低置信度告警（各项均 >= 0.85）"
+            return (
+                f"当前病例（状态 {status}）的定量评估如下：\n"
+                f"1. 定位与分割：Faster R-CNN 定位置信度 {det_score:.2%}，桡骨 {r_text}，尺骨 {u_text}。\n"
+                f"2. 告警明细：{warn_str}。\n"
+                "3. 复核建议：请在中间工作台开启「SVG 轮廓」与「卷帘对比」，确认尺桡骨骨骺线边缘是否完整包络；"
+                "若存在定位偏移，可切换到「全图定位 (ROI)」微调 ROI 框并重新推理。"
+            )
+
+        if any(k in q for k in ("家长", "通俗", "解读", "怎么说")):
+            return (
+                f"【家长沟通参考话术】\n"
+                f"从本次腕部 X 光片重点观察尺骨和桡骨远端来看，目前 AI 辅助评估结果为桡骨 {r_text}、尺骨 {u_text}。"
+                f"通俗来说：{maturity}\n"
+                f"需要说明的是，骨龄只是评估生长发育节奏的参考指标之一，最终结论仍需由临床医生结合孩子身高曲线与实足年龄综合判断。"
+            )
+
+        if any(k in q for k in ("纠偏", "尺骨", "桡骨", "对比", "建议")):
+            return (
+                f"【尺桡骨分期纠偏要点】\n"
+                f"- 桡骨（当前 {r_text}）：R0 表示远端骨骺尚未完全融合（仍有生长空间），R1 表示骨骺线已开始或完成融合。\n"
+                f"- 尺骨（当前 {u_text}）：U0 表示尺骨茎突及远端骨骺未闭合，U1 表示进入融合/成熟期。\n"
+                f"- 操作指引：建议调节窗宽（亮度/对比度）或反色负片观察骨骺线透亮带；"
+                f"若需修改，请在右侧选择「人工纠偏」提交最终 R/U 分级以写入微调反馈数据集。"
+            )
+
+        return (
+            f"病例 {case.get('filename', '')}（{status}）摘要：\n"
+            f"- 桡骨：{r_text}｜尺骨：{u_text}｜ROI 置信度：{det_score:.2%}\n"
+            f"- 综合评估：{maturity}\n"
+            f"- 告警状态：{'；'.join(warnings) if warnings else '无异常告警'}\n"
+            "你可以继续向我提问，例如「解释复核告警原因」「生成家长通俗解读」或「尺桡骨纠偏要点」。"
+        )
+
+    @staticmethod
+    def _build_chat_system_prompt(case: Dict[str, Any]) -> str:
+        summary = {
+            "case_id": case.get("case_id"),
+            "filename": case.get("filename"),
+            "status": case.get("status"),
+            "detection_score": case.get("detection_score"),
+            "bbox": case.get("bbox"),
+            "ai_radius_label": case.get("ai_radius_label"),
+            "ai_radius_probs": case.get("ai_radius_probs"),
+            "ai_ulna_label": case.get("ai_ulna_label"),
+            "ai_ulna_probs": case.get("ai_ulna_probs"),
+            "warnings": case.get("warnings"),
+            "report": case.get("report"),
+        }
+        return (
+            "你是一位儿科骨龄与医学影像审阅助手，正在协助放射科医师审核 DRU（尺骨/桡骨）分级病例。\n"
+            "请严格基于以下病例结构化推理数据与可选图像回答医师问题，不得编造未观察到的骨折或具体骨龄岁数，回答应简洁、专业、可操作：\n"
+            + json.dumps(summary, ensure_ascii=False)
+        )
+
+    async def stream_case_chat(
+        self,
+        case: Dict[str, Any],
+        message: str,
+        history: Optional[List[Dict[str, str]]] = None,
+        roi_crop_b64: Optional[str] = None,
+        mask_overlay_b64: Optional[str] = None,
+    ) -> AsyncIterator[Dict[str, Any]]:
+        """Stream clinical Q&A events (`meta` / `delta` / `done`) for a specific review case."""
+        total_chars = 0
+        if self.is_vlm_configured:
+            yield {
+                "event": "meta",
+                "data": {"source": "vlm", "model": self.model},
+            }
+            messages: List[Dict[str, Any]] = [
+                {"role": "system", "content": self._build_chat_system_prompt(case)}
+            ]
+            for turn in (history or [])[-6:]:
+                role = turn.get("role")
+                content = str(turn.get("content", "")).strip()
+                if role in ("user", "assistant") and content:
+                    messages.append({"role": role, "content": content})
+
+            user_content: List[Dict[str, Any]] = [{"type": "text", "text": message}]
+            if roi_crop_b64:
+                user_content.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{roi_crop_b64}"},
+                    }
+                )
+            if mask_overlay_b64:
+                user_content.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{mask_overlay_b64}"},
+                    }
+                )
+            messages.append({"role": "user", "content": user_content})
+
+            endpoint = f"{self.api_base.rstrip('/')}/chat/completions"
+            headers = {
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "model": self.model,
+                "temperature": 0.2,
+                "stream": True,
+                "messages": messages,
+            }
+            emitted_any = False
+            try:
+                async with httpx.AsyncClient(timeout=self.timeout_s) as client:
+                    async with client.stream(
+                        "POST", endpoint, headers=headers, json=payload
+                    ) as resp:
+                        resp.raise_for_status()
+                        async for raw_line in resp.aiter_lines():
+                            line = raw_line.strip()
+                            if not line or not line.startswith("data:"):
+                                continue
+                            data_str = line[5:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk_obj = json.loads(data_str)
+                            except json.JSONDecodeError:
+                                continue
+                            choices = chunk_obj.get("choices") or []
+                            if not choices:
+                                continue
+                            delta = (choices[0].get("delta") or {}).get("content")
+                            if delta:
+                                emitted_any = True
+                                delta_str = str(delta)
+                                total_chars += len(delta_str)
+                                yield {"event": "delta", "data": {"content": delta_str}}
+                if emitted_any:
+                    yield {
+                        "event": "done",
+                        "data": {"finish_reason": "stop", "chars": total_chars},
+                    }
+                    return
+            except Exception as exc:
+                logger.warning("VLM streaming chat failed, falling back to rules: %s", exc)
+                if emitted_any:
+                    yield {
+                        "event": "done",
+                        "data": {"finish_reason": "error", "chars": total_chars},
+                    }
+                    return
+
+        yield {
+            "event": "meta",
+            "data": {"source": "rule_fallback", "model": None},
+        }
+        reply = self._build_rule_chat_reply(case, message)
+        chunk_size = 14
+        for idx in range(0, len(reply), chunk_size):
+            piece = reply[idx : idx + chunk_size]
+            total_chars += len(piece)
+            yield {"event": "delta", "data": {"content": piece}}
+            await asyncio.sleep(0.01)
+
+        yield {
+            "event": "done",
+            "data": {"finish_reason": "stop", "chars": total_chars},
+        }
