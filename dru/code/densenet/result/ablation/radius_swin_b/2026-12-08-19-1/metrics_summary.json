@@ -22,5 +22,5 @@
     }
   },
   "avg_val_latency_ms": 48.08,
-  "checkpoint_path": "C:\\Users\\15423\\Desktop\\实验\\dru\\code\\densenet\\result\\ablation\\radius_swin_b\\2026-12-08-19-1\\model_epoch_best.pth"
+  "checkpoint_path": "dru\\code\\densenet\\result\\ablation\\radius_swin_b\\2026-12-08-19-1\\model_epoch_best.pth"
 }

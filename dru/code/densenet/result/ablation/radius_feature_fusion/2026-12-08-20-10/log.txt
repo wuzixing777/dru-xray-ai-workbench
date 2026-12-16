@@ -1,4 +1,4 @@
-[2026-12-08 20:10:04,294-INFO]: Namespace(device='cuda:0', trainval_data_path='data/trainval_radius.json', bone_type='radius', origin_img_path='c:\\Users\\15423\\Desktop\\实验\\data\\original_data\\All_DRU_pic', label_path='c:\\Users\\15423\\Desktop\\实验\\data\\original_data\\all_data_2_20.csv', model_type='feature_fusion', output_dir='result/ablation/radius_feature_fusion', lr=0.0001, epochs=30, batch_size=16, use_weighted_sampler=False, sampler_num_samples=500, use_class_weights=False)
+[2026-12-08 20:10:04,294-INFO]: Namespace(device='cuda:0', trainval_data_path='data/trainval_radius.json', bone_type='radius', origin_img_path='data\\original_data\\All_DRU_pic', label_path='data\\original_data\\all_data_2_20.csv', model_type='feature_fusion', output_dir='result/ablation/radius_feature_fusion', lr=0.0001, epochs=30, batch_size=16, use_weighted_sampler=False, sampler_num_samples=500, use_class_weights=False)
 [2026-12-08 20:10:04,295-INFO]: epochs: 30
 [2026-12-08 20:10:04,295-INFO]: Adam (
 Parameter Group 0

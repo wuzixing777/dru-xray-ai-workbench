@@ -1,5 +1,5 @@
 {
-  "model": "C:\\Users\\15423\\Desktop\\实验\\dru\\code\\nested_unet\\checkpoints\\epoch_188.pth",
+  "model": "dru\\code\\nested_unet\\checkpoints\\epoch_188.pth",
   "split": "val",
   "num_samples": 80,
   "threshold": 0.8,

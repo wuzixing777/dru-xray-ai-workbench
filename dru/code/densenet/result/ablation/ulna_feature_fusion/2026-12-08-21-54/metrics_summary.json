@@ -22,5 +22,5 @@
     }
   },
   "avg_val_latency_ms": 79.65,
-  "checkpoint_path": "C:\\Users\\15423\\Desktop\\实验\\dru\\code\\densenet\\result\\ablation\\ulna_feature_fusion\\2026-12-08-21-54\\model_epoch_best.pth"
+  "checkpoint_path": "dru\\code\\densenet\\result\\ablation\\ulna_feature_fusion\\2026-12-08-21-54\\model_epoch_best.pth"
 }
