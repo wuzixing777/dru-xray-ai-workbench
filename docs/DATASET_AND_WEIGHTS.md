@@ -4,9 +4,32 @@
 
 ---
 
-## 一、 推理模型权重清单（建议通过 GitHub Releases 分发）
+## 一、 推理模型权重清单与一键安装
 
-运行完整 GPU 推理服务或执行 `python -m service.export_onnx --fp16` 时，请将以下权重放置于对应路径：
+推理权重打包发布于 GitHub Releases（Tag: `v1.0.0`），提供两个压缩包按需下载：
+
+| 发行包文件名 | 适用场景 | 体积 | SHA256 |
+| :--- | :--- | :---: | :--- |
+| `dru-weights-onnx-fp16-v1.0.zip` | **线上默认推荐**（ONNX GPU FP16 混合精度推理） | `473.11 MB` | `684c3ba4059ab9a72e73d018d64848f713b32c25cb3ac34b181e258ab3a9b637` |
+| `dru-weights-pytorch-v1.0.zip` | PyTorch 原生推理 / 重新导出 ONNX | `799.45 MB` | `4d52dd1c0e45d20a37455386b0c6b18e4e71a80d029b36c6828e298d2d39e8ce` |
+
+### 使用内置脚本自动校验并解压（推荐）
+
+```bash
+# 1. 下载并安装线上默认的 ONNX FP16 权重包
+python scripts/download_weights.py --variant onnx-fp16
+
+# 2. 若需同时安装 PyTorch 权重包
+python scripts/download_weights.py --variant all
+
+# 3. 离线手动下载 Release 压缩包后校验解压
+python scripts/download_weights.py --local-zip path/to/dru-weights-onnx-fp16-v1.0.zip
+
+# 4. 检查本地权重完整性
+python scripts/download_weights.py --check --variant all
+```
+
+### 权重期望存放路径
 
 | 阶段 | 用途 | 期望存放路径 |
 | :--- | :--- | :--- |
@@ -24,7 +47,7 @@
 
 ### 1. 隐私与合规声明
 * 原始儿科腕部 X 光片属于受保护的临床医学影像，**严禁将未经脱敏和公开授权的医院数据集上传至公开 GitHub 仓库**。
-* 如需公开测试样本体验工作台上传流程，建议使用 Kaggle 公开的 **RSNA Pediatric Bone Age Challenge** 手腕正位 X 光片。
+* 如需公开测试样本体验工作台上传流程，请参阅 [examples/README.md](../examples/README.md)，使用 Kaggle 公开的 **RSNA Pediatric Bone Age Challenge** 手腕正位 X 光片。
 
 ### 2. 训练与消融复现目录结构（本地 `data/`）
 

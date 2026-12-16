@@ -29,3 +29,6 @@ code/service/media/
 # Frontend build & dependencies
 frontend/node_modules/
 frontend/dist/
+
+# Release weight bundles (uploaded to GitHub Releases)
+release_assets/

@@ -78,6 +78,9 @@ flowchart LR
 ### 1. 本地单机一体化启动（内置异步队列 + `/workbench` 静态托管）
 
 ```bash
+# 0) 拉取 ONNX FP16 推理权重（首次运行前从 GitHub Releases 下载并校验 SHA256）
+python scripts/download_weights.py --variant onnx-fp16
+
 # 1) 构建前端工作台
 cd frontend
 npm ci && npm run build
@@ -140,7 +143,10 @@ npm ci && npm test && npm run build
 ├── .github/workflows/ci.yml      # GitHub Actions 自动化测试流水线
 ├── docs/
 │   ├── ablation_report.md        # 算法评估、ONNX FP16 量化与 30-Epoch 消融报告
-│   └── DATASET_AND_WEIGHTS.md    # 权重目录规范、数据集 Schema 与隐私合规说明
+│   └── DATASET_AND_WEIGHTS.md    # 权重 Release 校验、数据集 Schema 与隐私合规说明
+├── examples/                     # 合规测试样例说明（支持 RSNA 公开腕部 X 光片）
+├── scripts/
+│   └── download_weights.py       # GitHub Releases 权重自动下载与 SHA256 校验脚本
 ├── code/
 │   ├── service/                  # FastAPI 网关、DynamicMicroBatcher、Redis Streams、Worker、VLM、ReviewStore
 │   ├── tests/                    # pytest 29 项全量服务与并发测试套件
