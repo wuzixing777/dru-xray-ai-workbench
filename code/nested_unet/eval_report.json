@@ -1,0 +1,32 @@
+{
+  "model": "code\\nested_unet\\checkpoints\\epoch_188.pth",
+  "split": "val",
+  "num_samples": 80,
+  "threshold": 0.8,
+  "gt_foreground_pixels": 0,
+  "raw_argmax": {
+    "background_dice": 0.6516,
+    "background_iou": 0.4833,
+    "ulna_dice": 0.0,
+    "ulna_iou": 0.0,
+    "radius_dice": 0.0,
+    "radius_iou": 0.0,
+    "mean_fg_dice": 0.0,
+    "mean_fg_iou": 0.0,
+    "mean_dice_all": 0.2172,
+    "mIoU_all": 0.1611
+  },
+  "postproc_8cc": {
+    "background_dice": 0.6554,
+    "background_iou": 0.4874,
+    "ulna_dice": 0.0,
+    "ulna_iou": 0.0,
+    "radius_dice": 0.0,
+    "radius_iou": 0.0,
+    "mean_fg_dice": 0.0,
+    "mean_fg_iou": 0.0,
+    "mean_dice_all": 0.2185,
+    "mIoU_all": 0.1625
+  },
+  "warning": "All ground-truth masks are empty (no foreground polygon annotations in masks directory)"
+}

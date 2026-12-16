@@ -1,0 +1,26 @@
+{
+  "bone_type": "ulna",
+  "model_type": "feature_fusion",
+  "epochs": 30,
+  "batch_size": 16,
+  "train_samples": 1208,
+  "val_samples": 303,
+  "best_epoch": 9,
+  "best_acc": 86.8,
+  "best_macro_f1": 85.67,
+  "best_auc": 0.9396,
+  "per_class": {
+    "label_0": {
+      "sensitivity": 0.87,
+      "precision": 0.9255,
+      "specificity": 0.8641
+    },
+    "label_1": {
+      "sensitivity": 0.8641,
+      "precision": 0.7739,
+      "specificity": 0.87
+    }
+  },
+  "avg_val_latency_ms": 79.65,
+  "checkpoint_path": "code\\densenet\\result\\ablation\\ulna_feature_fusion\\2026-12-08-21-54\\model_epoch_best.pth"
+}

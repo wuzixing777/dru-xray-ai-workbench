@@ -24,8 +24,8 @@ data/
 events.out.tfevents.*
 
 # Runtime service media
-dru/code/service/media/
+code/service/media/
 
 # Frontend build & dependencies
-dru/frontend/node_modules/
-dru/frontend/dist/
+frontend/node_modules/
+frontend/dist/

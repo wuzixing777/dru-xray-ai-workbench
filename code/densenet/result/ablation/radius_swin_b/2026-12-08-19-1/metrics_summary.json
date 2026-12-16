@@ -1,0 +1,26 @@
+{
+  "bone_type": "radius",
+  "model_type": "swin_b",
+  "epochs": 30,
+  "batch_size": 16,
+  "train_samples": 1208,
+  "val_samples": 303,
+  "best_epoch": 18,
+  "best_acc": 89.44,
+  "best_macro_f1": 89.35,
+  "best_auc": 0.9495,
+  "per_class": {
+    "label_0": {
+      "sensitivity": 0.9141,
+      "precision": 0.8922,
+      "specificity": 0.8714
+    },
+    "label_1": {
+      "sensitivity": 0.8714,
+      "precision": 0.8971,
+      "specificity": 0.9141
+    }
+  },
+  "avg_val_latency_ms": 48.08,
+  "checkpoint_path": "code\\densenet\\result\\ablation\\radius_swin_b\\2026-12-08-19-1\\model_epoch_best.pth"
+}
