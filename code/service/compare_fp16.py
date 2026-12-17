@@ -68,7 +68,10 @@ def _compare_seg_fp32_vs_fp16(cfg: PipelineConfig, img_dir: Path, limit: int = 8
 def main() -> None:
     cfg = PipelineConfig()
     test_dir = CODE_DIR / "data" / "test_img" / "origin_img"
-    unet_img_dir = CODE_DIR.parent.parent / "data" / "new_exper_2_20" / "unet_data" / "images"
+    data_root = CODE_DIR.parent / "data"
+    if not data_root.exists():
+        data_root = CODE_DIR.parent.parent / "data"
+    unet_img_dir = data_root / "new_exper_2_20" / "unet_data" / "images"
 
     image_paths = sorted(
         p for p in test_dir.iterdir() if p.suffix.lower() in {".jpg", ".jpeg", ".png"}
