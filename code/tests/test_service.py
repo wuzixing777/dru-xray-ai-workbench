@@ -688,8 +688,9 @@ def test_gateway_mode_without_models(monkeypatch, tmp_path) -> None:
 
 def test_workbench_static_serving(monkeypatch, tmp_path) -> None:
     dist_dir = tmp_path / "dist"
-    dist_dir.mkdir(parents=True, exist_ok=True)
+    (dist_dir / "assets").mkdir(parents=True, exist_ok=True)
     (dist_dir / "index.html").write_text("<html><body>DRU Workbench</body></html>", encoding="utf-8")
+    (dist_dir / "assets" / "app.js").write_text("console.log('ok');", encoding="utf-8")
 
     monkeypatch.setattr(app_module, "DRUPipeline", _FakePipeline)
     monkeypatch.setenv("DRU_FRONTEND_DIST", str(dist_dir))
@@ -697,9 +698,17 @@ def test_workbench_static_serving(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("DRU_MEDIA_DIR", str(tmp_path / "media"))
 
     with TestClient(app_module.app) as c:
+        r_redir = c.get("/workbench", follow_redirects=False)
+        assert r_redir.status_code == 307
+        assert r_redir.headers["location"] == "/workbench/"
+
         r = c.get("/workbench")
         assert r.status_code == 200
         assert "DRU Workbench" in r.text
+
+        r_asset = c.get("/workbench/assets/app.js")
+        assert r_asset.status_code == 200
+        assert "console.log('ok');" in r_asset.text
 
 
 def test_redis_stream_broker_contract_with_fake_redis() -> None:

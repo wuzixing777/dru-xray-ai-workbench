@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
@@ -797,7 +797,11 @@ async def reevaluate_review_case(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.get("/workbench")
+@app.get("/workbench", include_in_schema=False)
+def redirect_workbench() -> RedirectResponse:
+    return RedirectResponse(url="/workbench/", status_code=307)
+
+
 @app.get("/workbench/{asset_path:path}")
 def serve_workbench(asset_path: str = "index.html") -> FileResponse:
     if _cfg is None:

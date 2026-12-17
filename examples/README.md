@@ -4,12 +4,16 @@
 
 ---
 
-## 一、 获取公开合规的测试影像
+## 一、 内置公开合规测试影像
 
-如需在本地或工作台中端到端体验完整推理流程，可从公开学术数据集下载 1～2 张腕部正位 X 光片放置于本目录（例如 `examples/sample_wrist_01.jpg`）：
+本目录已内置 3 张来自公开学术数据集的腕部正位 X 光片样例，可直接用于工作台端到端体验：
 
-* **推荐公开数据源**：[RSNA Pediatric Bone Age Challenge (Kaggle)](https://www.kaggle.com/datasets/kmader/rsna-bone-age)
-* 支持格式：`PNG`、`JPEG`、`BMP`、`TIFF`（单文件建议 `<= 10 MB`）。
+* `examples/sample_wrist_01.png`
+* `examples/sample_wrist_02.png`
+* `examples/sample_wrist_03.png`
+
+* **公开数据来源**：[RSNA Pediatric Bone Age Challenge (Kaggle)](https://www.kaggle.com/datasets/kmader/rsna-bone-age)
+* 支持扩展格式：`PNG`、`JPEG`、`BMP`、`TIFF`（单文件建议 `<= 10 MB`）。
 
 ---
 
@@ -19,5 +23,5 @@
 2. **通过命令行接口**：
    ```bash
    curl -X POST http://127.0.0.1:8000/tasks/analyze \
-     -F "file=@examples/sample_wrist_01.jpg"
+     -F "file=@examples/sample_wrist_01.png"
    ```

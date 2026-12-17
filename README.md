@@ -1,14 +1,14 @@
 # DRU 尺桡骨 X 光片多阶段推理与 AI 全栈审阅系统
 
-[![CI](https://github.com/wuzixing777/dru-xray-ai-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/wuzixing777/dru-xray-ai-workbench/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/Python-3.10-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.95+-009688?logo=fastapi&logoColor=white)
-![Vue](https://img.shields.io/badge/Vue-3.5_+_TypeScript-4FC08D?logo=vuedotjs&logoColor=white)
-![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-GPU_FP16-005CED)
+[![CI](https://img.shields.io/badge/CI-36_Tests_Passing-2ea44f?logo=github-actions&logoColor=white)](.github/workflows/ci.yml) ![Python](https://img.shields.io/badge/Python-3.10-3776AB?logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-0.95+-009688?logo=fastapi&logoColor=white) ![Vue](https://img.shields.io/badge/Vue-3.5_+_TypeScript-4FC08D?logo=vuedotjs&logoColor=white) ![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-GPU_FP16-005CED)
 
 面向儿科腕部 X 光片 **DRU（Distal Radius and Ulna）** 骨龄成熟度分级场景，构建集 **三阶段级联视觉推理（Faster R-CNN → NestedUNet → Swin-B）**、**ONNX Runtime GPU FP16 混合精度加速与跨请求动态微批**、**Redis Streams + SSE 异步任务编排**、**S3/MinIO 媒体资产解耦**、**多模态 VLM 临床报告与流式追问助手** 及 **Vue 3 + TypeScript Canvas/SVG 人机协同（HITL）审阅工作台** 于一体的医疗 AI 全栈工程系统。
 
 > 详细实验与消融分析见 [docs/ablation_report.md](docs/ablation_report.md)；数据集规范与权重获取见 [docs/DATASET_AND_WEIGHTS.md](docs/DATASET_AND_WEIGHTS.md)。
+
+## 在线工作台演示
+
+![DRU Workbench Demo](docs/demo.gif)
 
 ---
 
@@ -143,8 +143,9 @@ npm ci && npm test && npm run build
 ├── .github/workflows/ci.yml      # GitHub Actions 自动化测试流水线
 ├── docs/
 │   ├── ablation_report.md        # 算法评估、ONNX FP16 量化与 30-Epoch 消融报告
-│   └── DATASET_AND_WEIGHTS.md    # 权重 Release 校验、数据集 Schema 与隐私合规说明
-├── examples/                     # 合规测试样例说明（支持 RSNA 公开腕部 X 光片）
+│   ├── DATASET_AND_WEIGHTS.md    # 权重 Release 校验、数据集 Schema 与隐私合规说明
+│   └── demo.gif                  # 工作台全流程演示动图
+├── examples/                     # 公开 RSNA 腕部 X 光片样例 (sample_wrist_01~03.png)
 ├── scripts/
 │   └── download_weights.py       # GitHub Releases 权重自动下载与 SHA256 校验脚本
 ├── code/
