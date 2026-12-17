@@ -1,8 +1,9 @@
+import argparse
 import gc
 import json
 import time
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -65,17 +66,64 @@ def _compare_seg_fp32_vs_fp16(cfg: PipelineConfig, img_dir: Path, limit: int = 8
     }
 
 
+def _has_images(directory: Path) -> bool:
+    return directory.is_dir() and any(
+        p.suffix.lower() in {".jpg", ".jpeg", ".png"} for p in directory.iterdir()
+    )
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Compare PyTorch vs ONNX FP32/FP16 precision, model sizes, and latency."
+    )
+    parser.add_argument(
+        "--img-dir",
+        type=Path,
+        default=None,
+        help="End-to-end test image directory (defaults to data/test_img/origin_img or examples/ fallback).",
+    )
+    parser.add_argument(
+        "--seg-img-dir",
+        type=Path,
+        default=None,
+        help="Segmentation consistency image directory (defaults to data/new_exper_2_20/unet_data/images or --img-dir fallback).",
+    )
+    parser.add_argument("--seg-limit", type=int, default=80)
+    parser.add_argument(
+        "--output-json",
+        type=Path,
+        default=Path(__file__).resolve().parent / "fp16_report.json",
+    )
+    args = parser.parse_args()
+
     cfg = PipelineConfig()
-    test_dir = CODE_DIR / "data" / "test_img" / "origin_img"
+    default_test_dir = CODE_DIR / "data" / "test_img" / "origin_img"
+    examples_dir = CODE_DIR.parent / "examples"
+    if args.img_dir is not None:
+        test_dir = args.img_dir
+    elif _has_images(default_test_dir):
+        test_dir = default_test_dir
+    else:
+        test_dir = examples_dir
+        print(f"[INFO] Local data/ not found; falling back to public examples: {test_dir}")
+
     data_root = CODE_DIR.parent / "data"
     if not data_root.exists():
         data_root = CODE_DIR.parent.parent / "data"
-    unet_img_dir = data_root / "new_exper_2_20" / "unet_data" / "images"
+    default_unet_dir = data_root / "new_exper_2_20" / "unet_data" / "images"
+    if args.seg_img_dir is not None:
+        unet_img_dir = args.seg_img_dir
+    elif _has_images(default_unet_dir):
+        unet_img_dir = default_unet_dir
+    else:
+        unet_img_dir = test_dir
+        print(f"[INFO] Local unet_data/images not found; falling back to: {unet_img_dir}")
 
     image_paths = sorted(
         p for p in test_dir.iterdir() if p.suffix.lower() in {".jpg", ".jpeg", ".png"}
     )
+    if not image_paths:
+        raise RuntimeError(f"No images found in {test_dir}")
     loaded_images = []
     for p in image_paths:
         with Image.open(p) as im:
@@ -89,7 +137,7 @@ def main() -> None:
         for name in ("nested_unet", "radius_swin_b", "ulna_swin_b")
     }
 
-    seg_consistency = _compare_seg_fp32_vs_fp16(cfg, unet_img_dir, limit=80)
+    seg_consistency = _compare_seg_fp32_vs_fp16(cfg, unet_img_dir, limit=args.seg_limit)
 
     configs = [
         ("pytorch", "fp32", 1),
@@ -162,7 +210,8 @@ def main() -> None:
         "seg_fp32_vs_fp16_consistency": seg_consistency,
         "benchmarks": rows,
     }
-    out_path = Path(__file__).resolve().parent / "fp16_report.json"
+    out_path = args.output_json
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2, ensure_ascii=False)
 

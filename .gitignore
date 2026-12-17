@@ -32,3 +32,8 @@ frontend/dist/
 
 # Release weight bundles (uploaded to GitHub Releases)
 release_assets/
+
+# Local environment secrets
+.env
+.env.*
+!.env.example

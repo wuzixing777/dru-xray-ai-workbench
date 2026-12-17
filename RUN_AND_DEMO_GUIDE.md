@@ -27,7 +27,7 @@
    - 本系统为免登录医疗审阅工作台，**没有用户表或登录密码**。工作台右侧复核区的审阅医师输入框在 `frontend\src\components\ReviewReportPanel.vue` **第 27 行**默认预填为 `Dr. Zhang`，演示时可直接认领或改为任意医师姓名。
    - 复核状态机使用本地嵌入式数据库 **SQLite（WAL 模式）**，默认路径为 `code\service\review_cases.db`，**无需配置数据库账号密码**。
 2. **配置文件修改位置**：
-   - 先复制根目录模板生成 `.env`：
+   - 本地根目录已为您生成私有 `.env`（且已写入 `.gitignore` 严格隔离，不会被提交到 GitHub）。如需重建可随时复制模板：
      ```powershell
      Set-Location "c:\Users\15423\Desktop\实验"
      if (-not (Test-Path ".env")) { Copy-Item ".env.example" ".env" }
@@ -189,13 +189,13 @@
   C:\Users\15423\.conda\envs\dru\python.exe -m service.export_onnx --fp16
   ```
   *(需 PyTorch 权重就绪；预期输出 `nested_unet_fp16.onnx`、`radius_swin_b_fp16.onnx`、`ulna_swin_b_fp16.onnx` 的 `cos_sim ≈ 1.000000`。)*
-* **FP16 量化对比与 NestedUNet 分割评估**：
+* **FP16 量化对比与 NestedUNet 形态学质检（支持无 `data/` 自动回退 `examples/`）**：
   ```powershell
   Set-Location "c:\Users\15423\Desktop\实验\code"
-  C:\Users\15423\.conda\envs\dru\python.exe -m service.compare_fp16
-  C:\Users\15423\.conda\envs\dru\python.exe nested_unet\eval_seg.py --split val
+  C:\Users\15423\.conda\envs\dru\python.exe -m service.compare_fp16 --img-dir ..\examples --output-json $env:TEMP\fp16_demo.json
+  C:\Users\15423\.conda\envs\dru\python.exe nested_unet\eval_seg.py --sanity-check --images-dir ..\examples
   ```
-  > **【需人工确认】**：上述两个脚本依赖本地未入库的 `code\data\test_img\origin_img` 与 `data\new_exper_2_20\unet_data` 目录；且如 `docs\ablation_report.md` 所述，当前工作区 `unet_data\masks` 全为 `0`（缺少多边形标注），因此 `eval_seg.py` 仅用于脚本通路验证，真实分割 Dice 需待补齐多边形掩码后评估。
+  *(说明：当本地存在有效多边形掩码时 `eval_seg.py` 自动计算真实 Dice / mIoU；缺失多边形 GT 时自动切换为无监督形态学与 8-连通域噪点滤除质检，不输出误导性 `0.0` 分数。)*
 
 ---
 
